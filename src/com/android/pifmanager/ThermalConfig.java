@@ -163,7 +163,8 @@ final class ThermalConfig {
     synchronized JSONObject touchFor(String pkg) {
         JSONObject a = app(pkg);
         if (a != null) return a.optBoolean("touch", false) ? a : null;
-        return autoGames && GAME_SCENES.contains(builtinScene(pkg)) ? new JSONObject() : null;
+        String scene = builtinScene(pkg); // null for unmatched apps; List.of().contains(null) throws
+        return autoGames && scene != null && GAME_SCENES.contains(scene) ? new JSONObject() : null;
     }
 
     // ---- persistence ----

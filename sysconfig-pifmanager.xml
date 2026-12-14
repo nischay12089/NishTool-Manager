@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system/etc/sysconfig/sysconfig-pifmanager.xml: exempts PifManager from background-service limits,
+     so GameService (started at boot) keeps detecting games without a notification or android:persistent. -->
+<config>
+    <allow-in-power-save package="com.android.pifmanager" />
+</config>

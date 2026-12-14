@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.pifmanager"
-    android:versionCode="5"
-    android:versionName="1.4">
+    android:versionCode="6"
+    android:versionName="1.5">
 
     <uses-sdk
         android:minSdkVersion="33"
@@ -14,11 +14,11 @@
     <!-- Thermal tab: foreground-game detection for touch game mode, granted by
          privapp-permissions-pifmanager.xml (no user step). -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- persistent: system_server starts the process at boot and keeps GameService alive. -->
+    <!-- Not android:persistent: persistent apps can never be updated with adb install.
+         BootReceiver starts GameService; sysconfig-pifmanager.xml (allow-in-power-save) keeps it running. -->
     <application
-        android:name=".PifApp"
-        android:persistent="true"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
@@ -32,6 +32,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:permission="android.permission.RECEIVE_BOOT_COMPLETED">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".GameService"
             android:exported="false" />

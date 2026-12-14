@@ -221,6 +221,9 @@ public final class MainActivity extends Activity {
     private int cPrimary;
     private int cOnPrimary;
     private int cTertiary;
+    private int cSurfaceVar;
+    private int cPrimaryContainer;
+    private int cOnPrimaryContainer;
     private int cOutline;
     private int cError;
 
@@ -232,6 +235,9 @@ public final class MainActivity extends Activity {
     private JSONObject hmaPresets = new JSONObject();
     private boolean syncingHmaSwitch;
     private boolean syncingSwitches;
+    /** Switch saves still on the executor; a status reload must not overwrite those flips meanwhile. */
+    private int pendingSwitchSaves;
+    private LinearLayout thermalTiles;
 
     private View statusDot;
     private TextView headline;
@@ -254,10 +260,12 @@ public final class MainActivity extends Activity {
     private Button save;
     private HorizontalScrollView navScroll;
     private View navPill;
+    private View statusScrim;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        startService(new Intent(this, GameService.class)); // in case it is not running since boot
         loadPalette();
         getWindow().setDecorFitsSystemWindows(false);
 
@@ -266,6 +274,7 @@ public final class MainActivity extends Activity {
         // 0. Home
         LinearLayout homePage = page(root, getString(R.string.app_name), "Play Integrity & Rootless Privacy");
         LinearLayout statusCard = card(homePage);
+        statusCard.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
         statusCard.setPadding(dp(20), dp(20), dp(20), dp(8));
         LinearLayout headlineRow = new LinearLayout(this);
         headlineRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -435,7 +444,7 @@ public final class MainActivity extends Activity {
         bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { withAlpha(cBg, 0.95f), withAlpha(cBg, 0.0f) }));
+                new int[] { cBg, cBg, cBg, withAlpha(cBg, 0.0f) }));
 
         save = new Button(this);
         save.setText("Save and restart GMS");
@@ -450,11 +459,11 @@ public final class MainActivity extends Activity {
         save.setOnClickListener(v -> saveAndRestart());
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
-        saveLp.bottomMargin = dp(12);
+        saveLp.setMargins(dp(16), 0, dp(16), dp(12));
         bottom.addView(save, saveLp);
 
         navScroll = new HorizontalScrollView(this);
-        navScroll.setBackground(glass(0.10f, 0.05f, 28));
+        navScroll.setBackgroundColor(cSurface);
         navScroll.setClipToOutline(true);
         navScroll.setHorizontalScrollBarEnabled(false);
         navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -466,9 +475,10 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         navPill = new View(this);
-        navPill.setBackground(glass(0.18f, 0.08f, 22));
-        navTrack.addView(navPill, new FrameLayout.LayoutParams(
-                dp(72), dp(64), Gravity.CENTER_VERTICAL));
+        navPill.setBackground(rounded(cPrimaryContainer, 16));
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(64), dp(32), Gravity.TOP);
+        pillLp.topMargin = dp(12);
+        navTrack.addView(navPill, pillLp);
 
         LinearLayout navRow = new LinearLayout(this);
         navRow.setPadding(dp(NAV_PAD), 0, dp(NAV_PAD), 0);
@@ -498,6 +508,11 @@ public final class MainActivity extends Activity {
 
         bottom.addView(navScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(76)));
+        // solid strip behind the status bar so scrolled content never runs under the clock
+        statusScrim = new View(this);
+        statusScrim.setBackgroundColor(cBg);
+        root.addView(statusScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
         root.addView(bottom, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
@@ -533,11 +548,12 @@ public final class MainActivity extends Activity {
 
     private void pageHeader(LinearLayout content, String title, String subtitle) {
         TextView titleView = text(title, 32.0f, cOnSurface, false);
-        titleView.setPadding(dp(20), dp(40), dp(20), subtitle == null ? dp(4) : 0);
+        titleView.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+        titleView.setPadding(dp(20), dp(36), dp(20), subtitle == null ? dp(12) : 0);
         content.addView(titleView);
         if (subtitle != null) {
             TextView subView = text(subtitle, 14.0f, cOnSurfaceVar, false);
-            subView.setPadding(dp(20), dp(4), dp(20), dp(20));
+            subView.setPadding(dp(20), dp(6), dp(20), dp(12));
             content.addView(subView);
         }
     }
@@ -546,11 +562,13 @@ public final class MainActivity extends Activity {
         if (insets == null) {
             return;
         }
-        bottom.setPadding(
-                dp(16) + insets.left,
-                dp(32),
-                dp(16) + insets.right,
-                insets.bottom + dp(12));
+        statusScrim.getLayoutParams().height = insets.top;
+        statusScrim.requestLayout();
+        bottom.setPadding(insets.left, dp(32), insets.right, 0);
+        // flat bar reaches the screen edge; its items sit above the gesture inset
+        navScroll.setPadding(0, 0, 0, insets.bottom);
+        navScroll.getLayoutParams().height = dp(80) + insets.bottom;
+        navScroll.requestLayout();
         int navSpace = bottom.getHeight() + dp(8);
         for (View p : pages) {
             boolean scroll = p instanceof ScrollView;
@@ -562,7 +580,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectTab(int idx) {
-        float targetX = dp(NAV_PAD) + (dp(TAB_W) * idx) + dp(4);
+        float targetX = dp(NAV_PAD) + (dp(TAB_W) * idx) + dp((TAB_W - 64) / 2);
         if (idx != currentTab) {
             View p = pages.get(idx);
             p.setAlpha(0.0f);
@@ -583,8 +601,8 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < pages.size(); i++) {
             boolean active = (i == idx);
             pages.get(i).setVisibility(active ? View.VISIBLE : View.GONE);
-            tabIcons[i].setImageTintList(ColorStateList.valueOf(active ? cPrimary : cOnSurfaceVar));
-            tabLabels[i].setTextColor(active ? cPrimary : cOnSurfaceVar);
+            tabIcons[i].setImageTintList(ColorStateList.valueOf(active ? cOnPrimaryContainer : cOnSurfaceVar));
+            tabLabels[i].setTextColor(active ? cOnSurface : cOnSurfaceVar);
             ((View) tabIcons[i].getParent()).setSelected(active);
         }
         boolean showSave = (idx == TAB_INTEGRITY || idx == TAB_FEATURES
@@ -600,17 +618,20 @@ public final class MainActivity extends Activity {
     private void buildThermalPage(LinearLayout page) {
         ThermalConfig tc = ThermalConfig.get(this);
         section(page, "Thermal profile");
-        LinearLayout pc = card(page);
-        thermalProfileSub = row(pc, R.drawable.ic_bolt, "Profile", thermalProfileLabel(tc.profile()),
-                cOnSurface, v -> pickThermalProfile());
-        thermalStatusSub = row(pc, R.drawable.ic_restore, "Status", "Checking…", cOnSurface,
-                v -> refreshThermalStatus());
+        thermalTiles = card(page);
+        thermalTiles.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
+        thermalTiles.setPadding(dp(12), dp(12), dp(12), dp(4));
+        renderProfileTiles();
 
         section(page, "Game touch");
-        LinearLayout tcard = card(page);
-        Switch auto = toggle(tcard, "Known games", "Game touch for every app in the built-in game list");
+        Switch auto = toggle(card(page), "Known games", "Game touch for every app in the built-in game list");
         auto.setChecked(tc.autoGames());
         auto.setOnCheckedChangeListener((b, on) -> tc.setAutoGames(on));
+
+        section(page, "Status");
+        LinearLayout tcard = card(page);
+        thermalStatusSub = row(tcard, R.drawable.ic_restore, "Live status", "Checking…", cOnSurface,
+                v -> refreshThermalStatus());
         row(tcard, R.drawable.ic_search, "Touch HAL diagnostics", "Read back every touchfeature mode",
                 cOnSurface, v -> showTouchDiagnostics());
         if (!hasUsageAccess()) {
@@ -631,17 +652,85 @@ public final class MainActivity extends Activity {
                 : "Fixed sconfig " + ThermalConfig.sconfigLabel(Integer.parseInt(p.substring("sconfig:".length())));
     }
 
-    private void pickThermalProfile() {
+    private static final String[] TILE_LABELS = {"Auto", "Balanced", "Performance", "Battery", "No limits", "Gaming"};
+    private static final int[] TILE_ICONS = {R.drawable.ic_restore, R.drawable.ic_tab_shield, R.drawable.ic_bolt,
+            R.drawable.ic_power, R.drawable.ic_campaign, R.drawable.ic_tab_games, R.drawable.ic_edit};
+
+    /** Quick-preset grid: one tile per profile (2 per row), the active one filled; a hint line under it. */
+    private void renderProfileTiles() {
         ThermalConfig tc = ThermalConfig.get(this);
-        List<String> ids = new ArrayList<>(Arrays.asList(ThermalConfig.PROFILE_IDS));
-        for (int id : ThermalConfig.SCONFIGS) ids.add("sconfig:" + id);
-        String[] labels = new String[ids.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = thermalProfileLabel(ids.get(i));
+        String cur = tc.profile();
+        boolean custom = cur.startsWith("sconfig:");
+        thermalTiles.removeAllViews();
+        int n = TILE_LABELS.length + 1;
+        LinearLayout line = null;
+        for (int i = 0; i < n; i++) {
+            if (i % 2 == 0) {
+                line = new LinearLayout(this);
+                thermalTiles.addView(line);
+            }
+            final boolean isCustom = i == TILE_LABELS.length;
+            final String id = isCustom ? null : ThermalConfig.PROFILE_IDS[i];
+            boolean sel = isCustom ? custom : id.equals(cur);
+            String label = isCustom ? (custom ? "sconfig " + cur.substring(8) : "Custom") : TILE_LABELS[i];
+            line.addView(profileTile(TILE_ICONS[i], label, sel, v -> {
+                if (isCustom) {
+                    pickCustomSconfig();
+                } else {
+                    tc.setProfile(id);
+                    renderProfileTiles();
+                    refreshThermalStatus();
+                }
+            }));
+        }
+        if (n % 2 == 1) { // keep the last tile half-width: spacer with the same margins as a tile
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 0, 1.0f);
+            sp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            line.addView(new View(this), sp);
+        }
+        thermalProfileSub = text(thermalProfileLabel(cur), 13.0f, cOnSurfaceVar, false);
+        thermalProfileSub.setPadding(dp(8), dp(8), dp(8), dp(8));
+        thermalTiles.addView(thermalProfileSub);
+    }
+
+    private View profileTile(int iconRes, String label, boolean selected, View.OnClickListener onClick) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(16), 0, dp(12), 0);
+        tile.setMinimumHeight(dp(56));
+        GradientDrawable bg = rounded(selected ? cPrimaryContainer : cSurfaceVar, 18);
+        if (selected) bg.setStroke(dp(1), cPrimary);
+        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(cOnSurface, 0.12f)), bg, null));
+        tile.setOnClickListener(onClick);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setImageTintList(ColorStateList.valueOf(selected ? cOnPrimaryContainer : cOnSurfaceVar));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        ilp.rightMargin = dp(10);
+        tile.addView(iv, ilp);
+        TextView tv = text(label, 14.0f, selected ? cOnPrimaryContainer : cOnSurface, true);
+        tv.setSingleLine(true);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tile.addView(tv);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+        tile.setLayoutParams(lp);
+        return tile;
+    }
+
+    private void pickCustomSconfig() {
+        ThermalConfig tc = ThermalConfig.get(this);
+        String[] labels = new String[ThermalConfig.SCONFIGS.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = ThermalConfig.sconfigLabel(ThermalConfig.SCONFIGS[i]);
+        int cur = -1;
+        for (int i = 0; i < labels.length; i++) {
+            if (tc.profile().equals("sconfig:" + ThermalConfig.SCONFIGS[i])) cur = i;
+        }
         showGlass(new AlertDialog.Builder(this)
-                .setTitle("Thermal profile")
-                .setSingleChoiceItems(labels, ids.indexOf(tc.profile()), (d, which) -> {
-                    tc.setProfile(ids.get(which));
-                    thermalProfileSub.setText(labels[which]);
+                .setTitle("Fixed sconfig")
+                .setSingleChoiceItems(labels, cur, (d, which) -> {
+                    tc.setProfile("sconfig:" + ThermalConfig.SCONFIGS[which]);
+                    renderProfileTiles();
                     refreshThermalStatus();
                     d.dismiss();
                 }));
@@ -658,9 +747,10 @@ public final class MainActivity extends Activity {
                 sc = "n/a";
             }
             boolean ours = new File(createDeviceProtectedStorageContext().getFilesDir(), "scene.json").exists();
-            String text = "Live sconfig " + sc + " · touch HAL "
-                    + (TouchFeature.available() ? "connected" : "not found")
-                    + "\nDaemon table: " + (ours ? "PifManager scene.json" : "vendor scene.json");
+            String scLabel = sc.matches("\\d+") ? ThermalConfig.sconfigLabel(Integer.parseInt(sc)) : sc;
+            String text = "Active sconfig: " + scLabel
+                    + "\nTouch HAL: " + (TouchFeature.available() ? "connected" : "unavailable")
+                    + "\nScene table: " + (ours ? "PifManager" : "vendor default");
             mainHandler.post(() -> thermalStatusSub.setText(text));
         }).start();
     }
@@ -787,9 +877,16 @@ public final class MainActivity extends Activity {
     }
 
     private SeekBar thermalSlider(LinearLayout parent, String label, int min, int max, int value) {
-        TextView t = text(label + ": " + value, 15.0f, cOnSurface, false);
-        t.setPadding(dp(20), dp(12), dp(20), 0);
-        parent.addView(t);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(14), dp(20), 0);
+        head.addView(text(label, 15.0f, cOnSurface, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        TextView t = text(String.valueOf(value), 13.0f, cOnPrimaryContainer, true);
+        t.setBackground(rounded(cPrimaryContainer, 12));
+        t.setPadding(dp(12), dp(4), dp(12), dp(4));
+        head.addView(t);
+        parent.addView(head);
         SeekBar s = new SeekBar(this);
         s.setMin(min);
         s.setMax(max);
@@ -799,7 +896,7 @@ public final class MainActivity extends Activity {
         s.setPadding(dp(20), dp(8), dp(20), dp(8));
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean user) { t.setText(label + ": " + p); }
+            public void onProgressChanged(SeekBar sb, int p, boolean user) { t.setText(String.valueOf(p)); }
             @Override
             public void onStartTrackingTouch(SeekBar sb) {}
             @Override
@@ -885,21 +982,29 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPalette() {
-        cBg = Color.BLACK;
-        cSurface = getColor(android.R.color.system_neutral1_800);
-        cOnSurface = getColor(android.R.color.system_neutral1_100);
-        cOnSurfaceVar = getColor(android.R.color.system_neutral2_200);
-        cPrimary = getColor(android.R.color.system_accent1_200);
-        cOnPrimary = getColor(android.R.color.system_accent1_800);
-        cTertiary = getColor(android.R.color.system_accent3_200);
-        cOutline = getColor(android.R.color.system_neutral2_700);
-        cError = 0xFFF2B8B5;
+        // Material You: system Monet tonal palettes, light or dark following the system setting.
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        cBg = getColor(night ? android.R.color.system_neutral1_900 : android.R.color.system_neutral2_50);
+        cSurface = getColor(night ? android.R.color.system_neutral1_800 : android.R.color.system_neutral1_10);
+        cSurfaceVar = getColor(night ? android.R.color.system_neutral2_700 : android.R.color.system_neutral2_100);
+        cOnSurface = getColor(night ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
+        cOnSurfaceVar = getColor(night ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700);
+        cPrimary = getColor(night ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
+        cOnPrimary = getColor(night ? android.R.color.system_accent1_800 : android.R.color.system_accent1_0);
+        cPrimaryContainer = getColor(night ? android.R.color.system_accent1_700 : android.R.color.system_accent1_100);
+        cOnPrimaryContainer = getColor(night ? android.R.color.system_accent1_100 : android.R.color.system_accent1_900);
+        cTertiary = getColor(night ? android.R.color.system_accent3_200 : android.R.color.system_accent3_600);
+        cOutline = getColor(night ? android.R.color.system_neutral1_700 : android.R.color.system_neutral2_200);
+        cError = night ? 0xFFF2B8B5 : 0xFFB3261E;
     }
 
+    /** Card/bar surface: solid, with a hairline border (alphas kept for call-site compatibility, unused). */
     private GradientDrawable glass(float topAlpha, float botAlpha, int radiusDp) {
-        GradientDrawable d = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { withAlpha(Color.WHITE, topAlpha), withAlpha(Color.WHITE, botAlpha) });
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(cSurface);
+        d.setStroke(Math.max(1, dp(1) / 2), cOutline);
         d.setCornerRadius(dp(radiusDp));
         return d;
     }
@@ -934,8 +1039,10 @@ public final class MainActivity extends Activity {
     }
 
     private void section(LinearLayout parent, String title) {
-        TextView tv = text(title, 14.0f, cPrimary, true);
-        tv.setPadding(dp(20), dp(28), dp(20), dp(10));
+        TextView tv = text(title, 13.0f, cOnSurfaceVar, true);
+        tv.setAllCaps(true);
+        tv.setLetterSpacing(0.1f);
+        tv.setPadding(dp(20), dp(24), dp(20), dp(10));
         parent.addView(tv);
     }
 
@@ -944,15 +1051,25 @@ public final class MainActivity extends Activity {
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setBackground(glass(0.09f, 0.04f, 24));
         ll.setClipToOutline(true);
+        GradientDrawable divider = new GradientDrawable();
+        divider.setColor(cOutline);
+        divider.setSize(1, Math.max(1, dp(1) / 2));
+        // inset to the row text column (20 padding + 40 icon + 16 gap), like Material list dividers
+        ll.setDividerDrawable(new InsetDrawable(divider, dp(76), 0, dp(20), 0));
+        ll.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(4);
+        ll.setLayoutParams(lp);
         parent.addView(ll);
         return ll;
     }
 
     private Drawable badge(int iconRes, int tintColor) {
-        GradientDrawable bg = glass(0.16f, 0.06f, 0);
-        bg.setShape(GradientDrawable.OVAL);
+        boolean err = tintColor == cError;
+        GradientDrawable bg = rounded(err ? withAlpha(cError, 0.16f) : cPrimaryContainer, 14);
         Drawable icon = getDrawable(iconRes).mutate();
-        icon.setTint(tintColor);
+        icon.setTint(err ? cError : cOnPrimaryContainer);
         LayerDrawable ld = new LayerDrawable(new Drawable[] { bg, icon });
         ld.setLayerInset(1, dp(9), dp(9), dp(9), dp(9));
         return ld;
@@ -983,8 +1100,9 @@ public final class MainActivity extends Activity {
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(text(title, 16.0f, titleColor, false));
-        TextView subTv = text(subtitle, 13.0f, cOnSurfaceVar, false);
+        col.addView(text(title, 16.0f, titleColor, true));
+        TextView subTv = text(subtitle, 14.0f, cOnSurfaceVar, false);
+        subTv.setPadding(0, dp(2), 0, 0);
         col.addView(subTv);
         container.addView(col, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
@@ -993,7 +1111,28 @@ public final class MainActivity extends Activity {
     }
 
     private void switchRow(LinearLayout parent, String[] def) {
-        switches.put(def[0], toggle(parent, def[1], def[2]));
+        Switch sw = toggle(parent, def[1], def[2]);
+        switches.put(def[0], sw);
+        sw.setOnCheckedChangeListener((b, on) -> {
+            if (!syncingSwitches) persistSwitches();
+        });
+    }
+
+    /** Saves every switch to pif.prop right away (no GMS restart), so a flip survives reloads and restarts. */
+    private void persistSwitches() {
+        currentPropText = applySwitchesToProp(currentPropText);
+        final String text = currentPropText;
+        pendingSwitchSaves++;
+        work(() -> {
+            final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(text);
+            mainHandler.post(() -> {
+                pendingSwitchSaves--;
+                if (!res.ok) {
+                    toast(res.message);
+                    refreshStatus(); // show what is really stored
+                }
+            });
+        });
     }
 
     private Switch toggle(LinearLayout parent, String title, String subtitle) {
@@ -1012,9 +1151,45 @@ public final class MainActivity extends Activity {
         sw.setMinHeight(dp(68));
         sw.setPadding(dp(20), dp(12), dp(20), dp(12));
         sw.setBackground(ripple());
+        sw.setTrackDrawable(m3Track());
+        sw.setThumbDrawable(m3Thumb());
+        sw.setSwitchMinWidth(dp(52)); // Switch subtracts the thumb inset from its width, so pin M3's 52dp
         parent.addView(sw, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return sw;
+    }
+
+    /** Material 3 switch track: 52x32 pill, primary when on, outlined surface-variant when off. */
+    private Drawable m3Track() {
+        GradientDrawable on = rounded(cPrimary, 16);
+        on.setSize(dp(52), dp(32));
+        on.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
+        GradientDrawable off = rounded(cSurfaceVar, 16);
+        off.setStroke(dp(2), cOnSurfaceVar);
+        off.setSize(dp(52), dp(32));
+        off.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
+        android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+        d.addState(new int[] { android.R.attr.state_checked }, on);
+        d.addState(new int[0], off);
+        return d;
+    }
+
+    /** Material 3 switch thumb: 24dp on-primary disc when on, 16dp outline-coloured disc when off. */
+    private Drawable m3Thumb() {
+        android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+        d.addState(new int[] { android.R.attr.state_checked }, disc(cOnPrimary, 24));
+        d.addState(new int[0], disc(cOnSurfaceVar, 16));
+        return d;
+    }
+
+    private Drawable disc(int color, int sizeDp) {
+        GradientDrawable c = new GradientDrawable();
+        c.setShape(GradientDrawable.OVAL);
+        c.setColor(color);
+        c.setSize(dp(sizeDp), dp(sizeDp)); // with the inset, every thumb state measures 32dp
+        int inset = dp((32 - sizeDp) / 2);
+        InsetDrawable d = new InsetDrawable(c, inset);
+        return d;
     }
 
     private void setHeadline(int dotColor, String title) {
@@ -1189,6 +1364,9 @@ public final class MainActivity extends Activity {
     }
 
     private void syncSwitchesFromProp(String propText) {
+        if (pendingSwitchSaves > 0) {
+            return; // the user's newer flips are still being written
+        }
         syncingSwitches = true;
         try {
             Map<String, String> props = parsePropLines(propText);
@@ -3049,6 +3227,7 @@ public final class MainActivity extends Activity {
 
     private TextView sheetTitle(String title) {
         TextView tv = text(title, 22.0f, cOnSurface, false);
+        tv.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
         tv.setPadding(dp(20), dp(24), dp(20), dp(12));
         return tv;
     }

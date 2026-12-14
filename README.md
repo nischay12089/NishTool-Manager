@@ -19,10 +19,10 @@ Works with the Nish-thermalizer daemon. No root: the app runs as `priv_app`.
 - **Game touch.** A port of NotGameTurbo, driving the Xiaomi `vendor.xiaomi.hw.touchfeature.ITouchFeature/default`
   HAL with these modes: game mode, super report rate, panel rotation, the five tuning sliders and the expert
   preset. It turns on by itself for every built-in game and for any app you add. `GameService` checks the
-  foreground app every 2 s, and the app is `persistent`, so it starts at boot.
+  foreground app every 2 s. `BootReceiver` starts it at boot, and `sysconfig-pifmanager.xml` (power-save allowlist) keeps it running. PifManager is deliberately not `persistent`: persistent apps cannot be updated with `adb install`.
 
 Device requirements:
-- `privapp-permissions-pifmanager.xml` in `/system/etc/permissions/`, which grants `PACKAGE_USAGE_STATS`.
+- `privapp-permissions-pifmanager.xml` in `/system/etc/permissions/`, which grants `PACKAGE_USAGE_STATS`, and `sysconfig-pifmanager.xml` in `/system/etc/sysconfig/`.
 - The `priv_app` touchfeature rules in the vendor policy (Nish-thermalizer `deploy/thermal_clients_sepolicy.cil`).
 - `assets/scene.json` is a copy of Nish-thermalizer `deploy/scene.json`. The app falls back to it when it
   can't read `/vendor/etc/scene.json`, so keep the two in sync.

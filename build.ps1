@@ -44,4 +44,6 @@ $Apk = "$Out\system\priv-app\PifManager\PifManager.apk"
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
 
 Copy-Item "$App\privapp-permissions-pifmanager.xml" "$Out\system\etc\permissions\"
+New-Item -ItemType Directory -Force "$Out\system\etc\sysconfig" | Out-Null
+Copy-Item "$App\sysconfig-pifmanager.xml" "$Out\system\etc\sysconfig\"
 Write-Host "Built $Apk"
