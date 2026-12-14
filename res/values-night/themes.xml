@@ -21,7 +21,7 @@
     </style>
 
     <bool name="light_bars">false</bool>
-    <color name="bg">@android:color/system_neutral1_900</color>
-    <color name="surface">@android:color/system_neutral1_800</color>
-    <color name="accent">@android:color/system_accent1_200</color>
+    <color name="bg">#FF0D0E18</color>
+    <color name="surface">#FF161827</color>
+    <color name="accent">#FF8C96FF</color>
 </resources>

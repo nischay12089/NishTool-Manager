@@ -113,20 +113,47 @@ final class ThermalConfig {
         }
     }
 
-    synchronized void putApp(String pkg, JSONObject entry) {
+    /** Per-app keys the Game touch tab owns; the Thermal tab owns only "scene". */
+    static final List<String> TOUCH_KEYS = List.of("touch", "super", "expert", "preset", "t2", "t3", "t4", "t5", "t7");
+
+    /**
+     * Each tab edits its own keys of one shared entry: drop {@code drop}, merge {@code set}, and remove the
+     * entry once it has neither a scene pin nor a touch setting.
+     */
+    synchronized void updateApp(String pkg, JSONObject set, Iterable<String> drop) {
         try {
-            apps.put(pkg, entry);
+            JSONObject a = apps.optJSONObject(pkg);
+            if (a == null) a = new JSONObject();
+            for (String k : drop) a.remove(k);
+            for (Iterator<String> it = set.keys(); it.hasNext(); ) {
+                String k = it.next();
+                a.put(k, set.get(k));
+            }
+            if (a.optString("scene", "").isEmpty() && !a.has("touch")) apps.remove(pkg);
+            else apps.put(pkg, a);
         } catch (JSONException e) {
             throw new IllegalArgumentException(e);
         }
         save();
     }
 
-    synchronized void removeApp(String pkg) { apps.remove(pkg); save(); }
-
-    synchronized List<String> appPackages() {
+    /** Apps with a scene pin (Thermal tab). */
+    synchronized List<String> scenePackages() {
         List<String> out = new ArrayList<>();
-        for (Iterator<String> it = apps.keys(); it.hasNext(); ) out.add(it.next());
+        for (Iterator<String> it = apps.keys(); it.hasNext(); ) {
+            String k = it.next();
+            if (!apps.optJSONObject(k).optString("scene", "").isEmpty()) out.add(k);
+        }
+        return out;
+    }
+
+    /** Apps with their own touch setting (Game touch tab). */
+    synchronized List<String> touchPackages() {
+        List<String> out = new ArrayList<>();
+        for (Iterator<String> it = apps.keys(); it.hasNext(); ) {
+            String k = it.next();
+            if (apps.optJSONObject(k).has("touch")) out.add(k);
+        }
         return out;
     }
 
@@ -162,7 +189,8 @@ final class ThermalConfig {
     /** Touch settings to apply for pkg, or null when game touch is off for it. */
     synchronized JSONObject touchFor(String pkg) {
         JSONObject a = app(pkg);
-        if (a != null) return a.optBoolean("touch", false) ? a : null;
+        // only an explicit touch setting overrides the game list: a scene-only pin must not switch touch off
+        if (a != null && a.has("touch")) return a.optBoolean("touch") ? a : null;
         String scene = builtinScene(pkg); // null for unmatched apps; List.of().contains(null) throws
         return autoGames && scene != null && GAME_SCENES.contains(scene) ? new JSONObject() : null;
     }
@@ -192,7 +220,7 @@ final class ThermalConfig {
         JSONObject out = new JSONObject(base.toString());
         out.remove("_comment");
         JSONArray scenes = new JSONArray();
-        for (String pkg : appPackages()) {
+        for (String pkg : scenePackages()) {
             String pin = apps.getJSONObject(pkg).optString("scene", "");
             JSONObject rule = pinRule(pin);
             if (rule == null) continue;

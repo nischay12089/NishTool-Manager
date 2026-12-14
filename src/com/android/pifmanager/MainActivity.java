@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
     private static final int TAB_GAMES = 5;
 
     private static final String[] TAB_LABELS = {
-            "Home", "Fingerprint", "Integrity", "Features", "Profiles", "Games", "Hide Apps", "Thermal", "About"
+            "Home", "Fingerprint", "Integrity", "Features", "Profiles", "Games", "Hide Apps", "Thermal", "Touch", "About"
     };
     private static final int[] TAB_ICONS = {
             R.drawable.ic_tab_home,
@@ -114,6 +114,7 @@ public final class MainActivity extends Activity {
             R.drawable.ic_tab_games,
             R.drawable.ic_tab_hide,
             R.drawable.ic_bolt,
+            R.drawable.ic_touch,
             R.drawable.ic_tab_info
     };
 
@@ -248,6 +249,8 @@ public final class MainActivity extends Activity {
     private String pendingExportXml;
     private LinearLayout gameList;
     private LinearLayout thermalList;
+    private LinearLayout touchList;
+    private TextView touchHalSub;
     private TextView thermalProfileSub;
     private TextView thermalStatusSub;
     private LinearLayout hmaList;
@@ -435,7 +438,10 @@ public final class MainActivity extends Activity {
         hmaList = card(hmaPage);
 
         // 7. Thermal (Nish-thermalizer profiles, scene.json pins, NotGameTurbo touch)
-        buildThermalPage(page(root, "Thermal", "Profiles, per-app scenes and game touch"));
+        buildThermalPage(page(root, "Thermal", "Thermal profile and per-app scenes"));
+
+        // 8. Game touch (Xiaomi touchfeature, NotGameTurbo port)
+        buildTouchPage(page(root, "Game touch", "Touch tuning while a game is in front"));
 
         // 8. About
         buildAbout(page(root, "About", null));
@@ -547,8 +553,8 @@ public final class MainActivity extends Activity {
     }
 
     private void pageHeader(LinearLayout content, String title, String subtitle) {
-        TextView titleView = text(title, 32.0f, cOnSurface, false);
-        titleView.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+        TextView titleView = text(title, 34.0f, cOnSurface, false);
+        titleView.setTypeface(Typeface.create(Typeface.SERIF, 600, false));
         titleView.setPadding(dp(20), dp(36), dp(20), subtitle == null ? dp(12) : 0);
         content.addView(titleView);
         if (subtitle != null) {
@@ -611,39 +617,51 @@ public final class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // Thermal tab: profile, per-app scene pins (pushed into scene.json, read by
-    // the Nish-thermalizer daemon) and Xiaomi touchfeature game touch (GameService)
+    // Thermal tab: profile + per-app scene pins (pushed into scene.json, read by the
+    // Nish-thermalizer daemon). Game touch tab: Xiaomi touchfeature per app (GameService).
+    // Both edit their own keys of the same ThermalConfig entry (updateApp).
     // -------------------------------------------------------------------------
 
     private void buildThermalPage(LinearLayout page) {
-        ThermalConfig tc = ThermalConfig.get(this);
-        section(page, "Thermal profile");
+        section(page, "Profile");
         thermalTiles = card(page);
         thermalTiles.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
         thermalTiles.setPadding(dp(12), dp(12), dp(12), dp(4));
         renderProfileTiles();
 
-        section(page, "Game touch");
-        Switch auto = toggle(card(page), "Known games", "Game touch for every app in the built-in game list");
-        auto.setChecked(tc.autoGames());
-        auto.setOnCheckedChangeListener((b, on) -> tc.setAutoGames(on));
-
-        section(page, "Status");
-        LinearLayout tcard = card(page);
-        thermalStatusSub = row(tcard, R.drawable.ic_restore, "Live status", "Checking…", cOnSurface,
+        section(page, "Now running");
+        thermalStatusSub = row(card(page), R.drawable.ic_restore, "Live status", "Checking…", cOnSurface,
                 v -> refreshThermalStatus());
-        row(tcard, R.drawable.ic_search, "Touch HAL diagnostics", "Read back every touchfeature mode",
+
+        section(page, "Per-app scenes");
+        thermalList = card(page);
+        renderThermalApps();
+        refreshThermalStatus();
+    }
+
+    private void buildTouchPage(LinearLayout page) {
+        ThermalConfig tc = ThermalConfig.get(this);
+        section(page, "Touch HAL");
+        LinearLayout hal = card(page);
+        touchHalSub = row(hal, R.drawable.ic_touch, "Xiaomi touchfeature", "Checking…", cOnSurface,
+                v -> refreshThermalStatus());
+        row(hal, R.drawable.ic_search, "Diagnostics", "Read back every touchfeature mode",
                 cOnSurface, v -> showTouchDiagnostics());
         if (!hasUsageAccess()) {
-            row(tcard, R.drawable.ic_key, "Usage access missing",
+            row(hal, R.drawable.ic_key, "Usage access missing",
                     "Games can't be detected. Tap to grant (the ROM's privapp XML normally does it)",
                     cError, v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         }
 
-        section(page, "Apps");
-        thermalList = card(page);
-        renderThermalApps();
-        refreshThermalStatus();
+        section(page, "Built-in game list");
+        Switch auto = toggle(card(page), "Game touch for known games",
+                "Genshin, PUBG, CODM, BGMI and the rest of the bundled list, with default tuning");
+        auto.setChecked(tc.autoGames());
+        auto.setOnCheckedChangeListener((b, on) -> tc.setAutoGames(on));
+
+        section(page, "Your games");
+        touchList = card(page);
+        renderTouchApps();
     }
 
     private static String thermalProfileLabel(String p) {
@@ -656,7 +674,7 @@ public final class MainActivity extends Activity {
     private static final int[] TILE_ICONS = {R.drawable.ic_restore, R.drawable.ic_tab_shield, R.drawable.ic_bolt,
             R.drawable.ic_power, R.drawable.ic_campaign, R.drawable.ic_tab_games, R.drawable.ic_edit};
 
-    /** Quick-preset grid: one tile per profile (2 per row), the active one filled; a hint line under it. */
+    /** Preset grid: one tile per profile (2 per row), the active one filled; a hint line under it. */
     private void renderProfileTiles() {
         ThermalConfig tc = ThermalConfig.get(this);
         String cur = tc.profile();
@@ -688,7 +706,7 @@ public final class MainActivity extends Activity {
             sp.setMargins(dp(4), dp(4), dp(4), dp(4));
             line.addView(new View(this), sp);
         }
-        thermalProfileSub = text(thermalProfileLabel(cur), 13.0f, cOnSurfaceVar, false);
+        thermalProfileSub = text(thermalProfileLabel(cur), 14.0f, cOnSurfaceVar, false);
         thermalProfileSub.setPadding(dp(8), dp(8), dp(8), dp(8));
         thermalTiles.addView(thermalProfileSub);
     }
@@ -698,17 +716,16 @@ public final class MainActivity extends Activity {
         tile.setGravity(Gravity.CENTER_VERTICAL);
         tile.setPadding(dp(16), 0, dp(12), 0);
         tile.setMinimumHeight(dp(56));
-        GradientDrawable bg = rounded(selected ? cPrimaryContainer : cSurfaceVar, 18);
-        if (selected) bg.setStroke(dp(1), cPrimary);
+        GradientDrawable bg = rounded(selected ? cPrimary : cSurfaceVar, 16);
         tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(cOnSurface, 0.12f)), bg, null));
         tile.setOnClickListener(onClick);
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
-        iv.setImageTintList(ColorStateList.valueOf(selected ? cOnPrimaryContainer : cOnSurfaceVar));
+        iv.setImageTintList(ColorStateList.valueOf(selected ? cOnPrimary : cOnSurfaceVar));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
         ilp.rightMargin = dp(10);
         tile.addView(iv, ilp);
-        TextView tv = text(label, 14.0f, selected ? cOnPrimaryContainer : cOnSurface, true);
+        TextView tv = text(label, 14.0f, selected ? cOnPrimary : cOnSurface, true);
         tv.setSingleLine(true);
         tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tile.addView(tv);
@@ -736,6 +753,7 @@ public final class MainActivity extends Activity {
                 }));
     }
 
+    /** Refreshes both tabs' status rows. */
     private void refreshThermalStatus() {
         // HAL lookup is a blocking binder call: keep it off the UI thread.
         new Thread(() -> {
@@ -748,20 +766,28 @@ public final class MainActivity extends Activity {
             }
             boolean ours = new File(createDeviceProtectedStorageContext().getFilesDir(), "scene.json").exists();
             String scLabel = sc.matches("\\d+") ? ThermalConfig.sconfigLabel(Integer.parseInt(sc)) : sc;
-            String text = "Active sconfig: " + scLabel
-                    + "\nTouch HAL: " + (TouchFeature.available() ? "connected" : "unavailable")
+            String thermal = "Active sconfig: " + scLabel
                     + "\nScene table: " + (ours ? "PifManager" : "vendor default");
-            mainHandler.post(() -> thermalStatusSub.setText(text));
+            boolean halOk = TouchFeature.available();
+            String touch = halOk ? "Connected. Game mode follows the app in front"
+                    : "Unavailable: the vendor SELinux rules for priv_app are missing (see the release zip)";
+            mainHandler.post(() -> {
+                thermalStatusSub.setText(thermal);
+                touchHalSub.setText(touch);
+                touchHalSub.setTextColor(halOk ? cOnSurfaceVar : cError);
+            });
         }).start();
     }
 
-    private void renderThermalApps() {
-        ThermalConfig tc = ThermalConfig.get(this);
-        List<String> pkgs = tc.appPackages();
-        thermalList.removeAllViews();
-        row(thermalList, R.drawable.ic_add, "Add app", "Pin a thermal scene and tune touch", cPrimary,
-                v -> openSingleAppPicker("Add app", new LinkedHashSet<>(pkgs), false,
-                        picked -> showThermalEditor(picked.packageName, picked.label, picked.icon)));
+    private interface AppRowAction { void open(String pkg, String label, Drawable icon); }
+
+    /** "Add app" row + one row per package, shared by both tabs' lists. */
+    private void renderAppList(LinearLayout list, List<String> pkgs, String addTitle, String addSub,
+            java.util.function.Function<String, String> summary, AppRowAction open) {
+        list.removeAllViews();
+        row(list, R.drawable.ic_add, addTitle, addSub, cPrimary,
+                v -> openSingleAppPicker(addTitle, new LinkedHashSet<>(pkgs), false,
+                        picked -> open.open(picked.packageName, picked.label, picked.icon)));
         PackageManager pm = getPackageManager();
         for (String pkg : pkgs) {
             String label;
@@ -775,60 +801,120 @@ public final class MainActivity extends Activity {
             }
             final String l = label;
             final Drawable ic = icon;
-            row(thermalList, ic, l, thermalSummary(tc.app(pkg)), cOnSurface, v -> showThermalEditor(pkg, l, ic));
+            row(list, ic, l, summary.apply(pkg), cOnSurface, v -> open.open(pkg, l, ic));
         }
     }
 
-    private static String thermalSummary(JSONObject a) {
-        if (a == null) return "";
-        String scene = a.optString("scene", "");
-        String s = scene.isEmpty() ? "Scene: automatic"
+    private void renderThermalApps() {
+        ThermalConfig tc = ThermalConfig.get(this);
+        renderAppList(thermalList, tc.scenePackages(), "Pin an app", "Run an app under a chosen thermal scene",
+                pkg -> sceneSummary(tc.app(pkg).optString("scene", "")), this::showSceneEditor);
+    }
+
+    private void renderTouchApps() {
+        ThermalConfig tc = ThermalConfig.get(this);
+        renderAppList(touchList, tc.touchPackages(), "Add game", "Tune touch for one app",
+                pkg -> touchSummary(tc.app(pkg)), this::showTouchEditor);
+    }
+
+    private static String sceneSummary(String scene) {
+        return scene.isEmpty() ? "Automatic"
                 : scene.startsWith("sconfig:")
                         ? "sconfig " + ThermalConfig.sconfigLabel(Integer.parseInt(scene.substring(8)))
                         : "Scene: " + scene;
-        if (!a.optBoolean("touch", false)) return s + " · touch off";
-        return s + " · game touch" + (a.optBoolean("super", true) ? " + super report" : "")
-                + (a.optBoolean("expert", false) ? " · expert " + a.optInt("preset", ThermalConfig.EXPERT_DEF) : "");
     }
 
-    /** NotGameTurbo's per-app screen plus the thermal scene pin. */
-    private void showThermalEditor(String pkg, String appLabel, Drawable appIcon) {
-        ThermalConfig tc = ThermalConfig.get(this);
-        JSONObject existing = tc.app(pkg);
-        final boolean isNew = existing == null;
-        final JSONObject cur = isNew ? new JSONObject() : existing;
-        String builtin = tc.builtinScene(pkg);
+    private static String touchSummary(JSONObject a) {
+        if (a == null || !a.optBoolean("touch")) return "Game touch off";
+        return "Game touch" + (a.optBoolean("super", true) ? " + super report" : "")
+                + (a.optBoolean("expert", false) ? " · expert " + a.optInt("preset", ThermalConfig.EXPERT_DEF)
+                        : " · custom tuning");
+    }
 
-        List<String> keys = new ArrayList<>();
-        List<String> names = new ArrayList<>();
-        keys.add("");
-        names.add("Automatic" + (builtin != null ? " (matches " + builtin + ")" : " (idle)"));
-        for (String sn : tc.sceneNames()) { keys.add(sn); names.add("Scene: " + sn); }
-        for (int id : ThermalConfig.SCONFIGS) { keys.add("sconfig:" + id); names.add("sconfig " + ThermalConfig.sconfigLabel(id)); }
-        final String[] scene = { cur.optString("scene", "") };
-
+    /** Sheet with the app header, the given body and Remove / Cancel / Save. */
+    private void appSheet(String pkg, String appLabel, Drawable appIcon, boolean canRemove, LinearLayout body,
+            Runnable onRemove, Runnable onSave) {
         LinearLayout inner = new LinearLayout(this);
         inner.setOrientation(LinearLayout.VERTICAL);
         addAppHeader(inner, appIcon, appLabel, pkg);
-        section(inner, "Thermal");
-        final TextView sceneSub = row(inner, R.drawable.ic_bolt, "Thermal scene",
+        inner.addView(body);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(inner);
+        final Dialog[] dlg = new Dialog[1];
+        LinearLayout actions = sheetActionBar(canRemove,
+                () -> { dlg[0].dismiss(); onRemove.run(); toast("Removed " + appLabel); },
+                () -> dlg[0].dismiss(),
+                () -> { dlg[0].dismiss(); onSave.run(); });
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        wrap.addView(actions);
+        dlg[0] = sheet(wrap);
+    }
+
+    private void showSceneEditor(String pkg, String appLabel, Drawable appIcon) {
+        ThermalConfig tc = ThermalConfig.get(this);
+        JSONObject cur = tc.app(pkg);
+        String pinned = cur == null ? "" : cur.optString("scene", "");
+        String builtin = tc.builtinScene(pkg);
+        List<String> keys = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (String sn : tc.sceneNames()) { keys.add(sn); names.add("Scene: " + sn); }
+        for (int id : ThermalConfig.SCONFIGS) { keys.add("sconfig:" + id); names.add("sconfig " + ThermalConfig.sconfigLabel(id)); }
+        // a new pin starts from what the daemon would pick anyway, else the first game scene
+        final String[] scene = { !pinned.isEmpty() ? pinned : builtin != null ? builtin : keys.get(0) };
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        section(body, "Thermal scene");
+        final TextView sceneSub = row(body, R.drawable.ic_bolt, "Scene",
                 names.get(Math.max(0, keys.indexOf(scene[0]))), cOnSurface, null);
         ((View) sceneSub.getParent().getParent()).setOnClickListener(v -> choose("Thermal scene",
                 keys.toArray(new String[0]), names.toArray(new String[0]), scene, sceneSub));
+        TextView hint = text("Without a pin: " + (builtin != null ? "matches " + builtin : "idle profile"),
+                13.0f, cOnSurfaceVar, false);
+        hint.setPadding(dp(20), dp(4), dp(20), dp(12));
+        body.addView(hint);
 
-        section(inner, "Touch");
-        // a newly added app gets game touch on: that is why it is being added
-        Switch touch = toggle(inner, "Game touch mode", "Touchfeature game mode while this app is in front");
+        appSheet(pkg, appLabel, appIcon, !pinned.isEmpty(), body, () -> {
+            tc.updateApp(pkg, new JSONObject(), List.of("scene"));
+            renderThermalApps();
+            refreshThermalStatus();
+        }, () -> {
+            try {
+                tc.updateApp(pkg, new JSONObject().put("scene", scene[0]), List.of());
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
+            renderThermalApps();
+            refreshThermalStatus();
+        });
+    }
+
+    /** NotGameTurbo's per-app screen. */
+    private void showTouchEditor(String pkg, String appLabel, Drawable appIcon) {
+        ThermalConfig tc = ThermalConfig.get(this);
+        JSONObject existing = tc.app(pkg);
+        final boolean has = existing != null && existing.has("touch");
+        final JSONObject cur = has ? existing : new JSONObject();
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        section(body, "Mode");
+        // a newly added game gets game touch on: that is why it is being added
+        Switch touch = toggle(body, "Game touch", "Touchfeature game mode while this app is in front");
         touch.setChecked(cur.optBoolean("touch", true));
-        Switch superReport = toggle(inner, "Super report rate", "Highest touch sampling rate");
+        Switch superReport = toggle(body, "Super report rate", "Highest touch sampling rate");
         superReport.setChecked(cur.optBoolean("super", true));
-        Switch expert = toggle(inner, "Expert mode", "One preset instead of the five sliders");
+        Switch expert = toggle(body, "Expert preset", "One preset instead of the five sliders");
         expert.setChecked(cur.optBoolean("expert", false));
-        SeekBar preset = thermalSlider(inner, "Expert preset", ThermalConfig.EXPERT_MIN, ThermalConfig.EXPERT_MAX,
+        section(body, "Tuning");
+        SeekBar preset = thermalSlider(body, "Expert preset", ThermalConfig.EXPERT_MIN, ThermalConfig.EXPERT_MAX,
                 cur.optInt("preset", ThermalConfig.EXPERT_DEF));
         SeekBar[] tune = new SeekBar[ThermalConfig.TUNE_MODES.length];
         for (int i = 0; i < tune.length; i++) {
-            tune[i] = thermalSlider(inner, ThermalConfig.TUNE_LABELS[i], 0, ThermalConfig.TUNE_MAX[i],
+            tune[i] = thermalSlider(body, ThermalConfig.TUNE_LABELS[i], 0, ThermalConfig.TUNE_MAX[i],
                     cur.optInt("t" + ThermalConfig.TUNE_MODES[i], ThermalConfig.TUNE_DEF));
         }
         CompoundButton.OnCheckedChangeListener sync = (b, on) -> {
@@ -842,38 +928,23 @@ public final class MainActivity extends Activity {
         expert.setOnCheckedChangeListener(sync);
         sync.onCheckedChanged(null, false);
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(inner);
-        final Dialog[] dlg = new Dialog[1];
-        LinearLayout actions = sheetActionBar(!isNew, () -> {
-            dlg[0].dismiss();
-            tc.removeApp(pkg);
-            renderThermalApps();
-            refreshThermalStatus();
-            toast("Removed " + appLabel);
-        }, () -> dlg[0].dismiss(), () -> {
-            dlg[0].dismiss();
+        appSheet(pkg, appLabel, appIcon, has, body, () -> {
+            tc.updateApp(pkg, new JSONObject(), ThermalConfig.TOUCH_KEYS);
+            renderTouchApps();
+        }, () -> {
             try {
                 JSONObject a = new JSONObject()
-                        .put("scene", scene[0])
                         .put("touch", touch.isChecked())
                         .put("super", superReport.isChecked())
                         .put("expert", expert.isChecked())
                         .put("preset", preset.getProgress());
                 for (int i = 0; i < tune.length; i++) a.put("t" + ThermalConfig.TUNE_MODES[i], tune[i].getProgress());
-                tc.putApp(pkg, a);
+                tc.updateApp(pkg, a, List.of());
             } catch (JSONException e) {
                 throw new IllegalStateException(e);
             }
-            renderThermalApps();
-            refreshThermalStatus();
+            renderTouchApps();
         });
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        wrap.addView(actions);
-        dlg[0] = sheet(wrap);
     }
 
     private SeekBar thermalSlider(LinearLayout parent, String label, int min, int max, int value) {
@@ -982,22 +1053,22 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPalette() {
-        // Material You: system Monet tonal palettes, light or dark following the system setting.
+        // Fixed palette: white + ink + ultramarine by day, the same idea on deep navy at night.
         boolean night = (getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        cBg = getColor(night ? android.R.color.system_neutral1_900 : android.R.color.system_neutral2_50);
-        cSurface = getColor(night ? android.R.color.system_neutral1_800 : android.R.color.system_neutral1_10);
-        cSurfaceVar = getColor(night ? android.R.color.system_neutral2_700 : android.R.color.system_neutral2_100);
-        cOnSurface = getColor(night ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
-        cOnSurfaceVar = getColor(night ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700);
-        cPrimary = getColor(night ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
-        cOnPrimary = getColor(night ? android.R.color.system_accent1_800 : android.R.color.system_accent1_0);
-        cPrimaryContainer = getColor(night ? android.R.color.system_accent1_700 : android.R.color.system_accent1_100);
-        cOnPrimaryContainer = getColor(night ? android.R.color.system_accent1_100 : android.R.color.system_accent1_900);
-        cTertiary = getColor(night ? android.R.color.system_accent3_200 : android.R.color.system_accent3_600);
-        cOutline = getColor(night ? android.R.color.system_neutral1_700 : android.R.color.system_neutral2_200);
-        cError = night ? 0xFFF2B8B5 : 0xFFB3261E;
+        cBg = night ? 0xFF0D0E18 : 0xFFFFFFFF;
+        cSurface = night ? 0xFF161827 : 0xFFF4F5F8;
+        cSurfaceVar = night ? 0xFF232638 : 0xFFE7E9F0;
+        cOnSurface = night ? 0xFFECEDF3 : 0xFF14110F;
+        cOnSurfaceVar = night ? 0xFF9A9EB2 : 0xFF5C6070;
+        cPrimary = night ? 0xFF8C96FF : 0xFF1D2BD8;
+        cOnPrimary = night ? 0xFF0D0E18 : 0xFFFFFFFF;
+        cPrimaryContainer = night ? 0xFF1F2560 : 0xFFE5E7FC;
+        cOnPrimaryContainer = night ? 0xFFD0D4FF : 0xFF131C96;
+        cTertiary = night ? 0xFF9A9EB2 : 0xFF5C6070;
+        cOutline = night ? 0xFF2A2D40 : 0xFFE1E3EA;
+        cError = night ? 0xFFFF9C94 : 0xFFC4271C;
     }
 
     /** Card/bar surface: solid, with a hairline border (alphas kept for call-site compatibility, unused). */
@@ -1039,9 +1110,7 @@ public final class MainActivity extends Activity {
     }
 
     private void section(LinearLayout parent, String title) {
-        TextView tv = text(title, 13.0f, cOnSurfaceVar, true);
-        tv.setAllCaps(true);
-        tv.setLetterSpacing(0.1f);
+        TextView tv = text(title, 15.0f, cOnSurface, true);
         tv.setPadding(dp(20), dp(24), dp(20), dp(10));
         parent.addView(tv);
     }
