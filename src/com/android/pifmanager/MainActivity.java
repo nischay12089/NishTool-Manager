@@ -678,7 +678,7 @@ public final class MainActivity extends Activity {
                 } else {
                     tc.setProfile(id);
                     renderProfileTiles();
-                    refreshThermalStatus();
+                    refreshThermalStatusSoon();
                 }
             }));
         }
@@ -729,9 +729,16 @@ public final class MainActivity extends Activity {
                 .setSingleChoiceItems(labels, cur, (d, which) -> {
                     tc.setProfile("sconfig:" + ThermalConfig.SCONFIGS[which]);
                     renderProfileTiles();
-                    refreshThermalStatus();
+                    refreshThermalStatusSoon();
                     d.dismiss();
                 }));
+    }
+
+    /** After a change: the daemon applies it a moment later, so read the status again once it has. */
+    private void refreshThermalStatusSoon() {
+        refreshThermalStatus();
+        mainHandler.postDelayed(this::refreshThermalStatus, 500);
+        mainHandler.postDelayed(this::refreshThermalStatus, 2500); // the daemon's 2 s poll, if inotify is refused
     }
 
     /** Refreshes both tabs' status rows. */
@@ -861,7 +868,7 @@ public final class MainActivity extends Activity {
         appSheet(pkg, appLabel, appIcon, !pinned.isEmpty(), body, () -> {
             tc.updateApp(pkg, new JSONObject(), List.of("scene"));
             renderThermalApps();
-            refreshThermalStatus();
+            refreshThermalStatusSoon();
         }, () -> {
             try {
                 tc.updateApp(pkg, new JSONObject().put("scene", scene[0]), List.of());
@@ -869,7 +876,7 @@ public final class MainActivity extends Activity {
                 throw new IllegalStateException(e);
             }
             renderThermalApps();
-            refreshThermalStatus();
+            refreshThermalStatusSoon();
         });
     }
 
