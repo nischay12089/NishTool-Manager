@@ -310,7 +310,7 @@ public final class MainActivity extends Activity {
         row(quickCard, R.drawable.ic_key, "Import keybox.xml",
                 "Required for Strong integrity", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
         row(quickCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android without a full reboot", cOnSurface, v -> confirmSoftReboot());
+                "Restart Android without a full reboot", cOnSurface, v -> softReboot());
 
         // 1. Fingerprint
         LinearLayout fpPage = page(root, "Fingerprint", null);
@@ -386,7 +386,7 @@ public final class MainActivity extends Activity {
         row(sysCard, R.drawable.ic_bolt, "Optimize and compile apps",
                 "Runs dexopt in the background to fix UI lag", cOnSurface, v -> triggerUiOptimize());
         row(sysCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android without a full reboot", cOnSurface, v -> confirmSoftReboot());
+                "Restart Android without a full reboot", cOnSurface, v -> softReboot());
         Switch usbDebugSw = toggle(sysCard, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
         switches.put(USB_DEBUG_TOGGLE[0], usbDebugSw);
         usbDebugSw.setOnCheckedChangeListener((btn, checked) -> {
@@ -1305,21 +1305,7 @@ public final class MainActivity extends Activity {
     }
 
     private void applied(boolean ok, String message) {
-        if (!ok) {
-            toast(message);
-            return;
-        }
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("Applied")
-                .setMessage(message + "\n\nSoft reboot now so every app picks up the change?")
-                .setPositiveButton("Soft reboot", (d, w) -> softReboot())
-                .setNegativeButton("Later", null));
-    }
-
-    private void confirmSoftReboot() {
-        confirm("Soft reboot?",
-                "Android restarts without a full reboot. Open apps close; nothing is lost.",
-                "Soft reboot", this::softReboot);
+        toast(message); // no "soft reboot now?" prompt: Soft reboot has its own row
     }
 
     private void softReboot() {
