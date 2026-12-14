@@ -363,6 +363,10 @@ public final class MainActivity extends Activity {
                 "Request live Google RKP cert chains via rkpd", cOnSurface, v -> showRkpInspector(true));
         row(rkpCard, R.drawable.ic_edit, "Generate RKP CSR",
                 "Generate Base64 CBOR CSR from TEE or StrongBox", cOnSurface, v -> pickRkpCsrInstance());
+        if (RkpTa.installed()) {
+            row(rkpCard, R.drawable.ic_key, "Hardware CSR (rkp_ta, root)",
+                    "Ask the KeyMint TA directly for a CSR over a fresh P-256 key", cOnSurface, v -> generateRkpTaCsr());
+        }
 
         section(integrityPage, "Play Integrity");
         LinearLayout piCard = card(integrityPage);
@@ -1959,6 +1963,29 @@ public final class MainActivity extends Activity {
                 .setTitle("Generate RKP CSR")
                 .setItems(options, (d, which) -> generateRkpCsr(names[which]))
                 .setNegativeButton("Cancel", null));
+    }
+
+    private void generateRkpTaCsr() {
+        toast("Asking the TEE via rkp_ta (grant root if KernelSU asks)…");
+        work(() -> {
+            final JSONObject r = RkpTa.requestCsr();
+            mainHandler.post(() -> {
+                if (!r.optBoolean("ok", false)) {
+                    showGlass(new AlertDialog.Builder(this)
+                            .setTitle("rkp_ta failed")
+                            .setMessage(r.optString("code", "error") + ": " + r.optString("message", ""))
+                            .setPositiveButton("Close", null));
+                    return;
+                }
+                final String payload = r.optString("payload_hex", "");
+                String preview = payload.length() > 160 ? payload.substring(0, 160) + "…" : payload;
+                showGlass(new AlertDialog.Builder(this)
+                        .setTitle("Hardware CSR")
+                        .setMessage("Size: " + payload.length() / 2 + " bytes\n\nHex preview:\n" + preview)
+                        .setPositiveButton("Copy CSR", (d, w) -> copyTextToClipboard("RKP CSR (rkp_ta)", payload))
+                        .setNegativeButton("Close", null));
+            });
+        });
     }
 
     private void generateRkpCsr(final String instance) {
