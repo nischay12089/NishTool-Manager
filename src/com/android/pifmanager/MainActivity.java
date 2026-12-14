@@ -260,7 +260,6 @@ public final class MainActivity extends Activity {
     private TextView hmaPresetSummary;
     private TextView hmaTemplateSummary;
     private LinearLayout bottom;
-    private Button save;
     private HorizontalScrollView navScroll;
     private View navPill;
     private View statusScrim;
@@ -452,21 +451,6 @@ public final class MainActivity extends Activity {
         bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 new int[] { cBg, cBg, cBg, withAlpha(cBg, 0.0f) }));
 
-        save = new Button(this);
-        save.setText("Save and restart GMS");
-        save.setAllCaps(false);
-        save.setTextSize(16.0f);
-        save.setTextColor(cOnPrimary);
-        save.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        save.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(withAlpha(cOnPrimary, 0.2f)),
-                rounded(cPrimary, 28), null));
-        save.setStateListAnimator(null);
-        save.setOnClickListener(v -> saveAndRestart());
-        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
-        saveLp.setMargins(dp(16), 0, dp(16), dp(12));
-        bottom.addView(save, saveLp);
 
         navScroll = new HorizontalScrollView(this);
         navScroll.setBackgroundColor(cSurface);
@@ -611,9 +595,6 @@ public final class MainActivity extends Activity {
             tabLabels[i].setTextColor(active ? cOnSurface : cOnSurfaceVar);
             ((View) tabIcons[i].getParent()).setSelected(active);
         }
-        boolean showSave = (idx == TAB_INTEGRITY || idx == TAB_FEATURES
-                || idx == TAB_PROFILES || idx == TAB_GAMES);
-        save.setVisibility(showSave ? View.VISIBLE : View.GONE);
     }
 
     // -------------------------------------------------------------------------
@@ -1199,6 +1180,9 @@ public final class MainActivity extends Activity {
                 if (!res.ok) {
                     toast(res.message);
                     refreshStatus(); // show what is really stored
+                } else if (pendingSwitchSaves == 0) {
+                    // no Save button: the last flip of a burst restarts GMS / Play Store so the change applies
+                    work(PifServiceClient::restartTargets);
                 }
             });
         });
@@ -2009,10 +1993,6 @@ public final class MainActivity extends Activity {
         } catch (Throwable t) {
             toast("Copy failed: " + t.getMessage());
         }
-    }
-
-    private void saveAndRestart() {
-        savePifAndRestart(applySwitchesToProp(currentPropText), "Saved & restarted GMS / Play Store");
     }
 
     private void triggerUiOptimize() {
