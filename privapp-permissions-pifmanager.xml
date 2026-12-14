@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system/etc/permissions/privapp-permissions-pifmanager.xml: the Thermal tab's game detection.
+     PifManager must stay a /system priv-app: vendor priv-apps only get vendorPrivileged permissions. -->
+<permissions>
+    <privapp-permissions package="com.android.pifmanager">
+        <permission name="android.permission.PACKAGE_USAGE_STATS" />
+    </privapp-permissions>
+</permissions>

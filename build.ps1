@@ -1,0 +1,47 @@
+# Builds only PifManager.apk (aapt2, javac, d8, apksigner; no gradle).
+# The full ROM payload (framework/services hooks, sepolicy) is still built by ..\scripts\build_all.ps1.
+# Output: out\system\priv-app\PifManager\PifManager.apk + out\system\etc\permissions\privapp-permissions-pifmanager.xml
+$ErrorActionPreference = "Stop"
+
+$App = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Build = Join-Path $App "build"
+$Out = Join-Path $App "out"
+
+$Jbr = "C:\Program Files\Android\Android Studio\jbr\bin"
+$Sdk = "$env:LOCALAPPDATA\Android\Sdk"
+$BuildTools = Join-Path $Sdk "build-tools\36.0.0"
+$AndroidJar = Join-Path $Sdk "platforms\android-36.1\android.jar"
+$Aapt2 = Join-Path $BuildTools "aapt2.exe"
+
+if (Test-Path $Build) { Remove-Item -Recurse -Force $Build }
+if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+New-Item -ItemType Directory -Force "$Build\dex", "$Out\system\priv-app\PifManager", "$Out\system\etc\permissions" | Out-Null
+
+& $Aapt2 compile --dir "$App\res" -o "$Build\res.zip"
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
+& $Aapt2 link -I $AndroidJar --manifest "$App\AndroidManifest.xml" -A "$App\assets" `
+    --java "$Build\gen" -o "$Build\unaligned.apk" "$Build\res.zip"
+if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
+
+$src = @(Get-ChildItem "$Build\gen", "$App\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName })
+& "$Jbr\javac.exe" --release 17 -encoding UTF-8 -classpath $AndroidJar -d "$Build\classes" @src
+if ($LASTEXITCODE -ne 0) { throw "javac failed" }
+$classes = @(Get-ChildItem "$Build\classes" -Recurse -Filter "*.class" | ForEach-Object { $_.FullName })
+& "$Jbr\java.exe" -cp "$BuildTools\lib\d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib $AndroidJar --output "$Build\dex" @classes
+if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
+
+python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'a').write(sys.argv[2], 'classes.dex', zipfile.ZIP_DEFLATED)" "$Build\unaligned.apk" "$Build\dex\classes.dex"
+if ($LASTEXITCODE -ne 0) { throw "adding classes.dex failed" }
+& (Join-Path $BuildTools "zipalign.exe") -f -p 4 "$Build\unaligned.apk" "$Build\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
+
+# The signing cert is pinned in system_server's hooks: always sign with the existing key, never a new one.
+$Keystore = Join-Path $App "pifmanager.jks"
+if (-not (Test-Path $Keystore)) { throw "pifmanager.jks missing (kept out of git); copy it into $App" }
+$Apk = "$Out\system\priv-app\PifManager\PifManager.apk"
+& "$Jbr\java.exe" -jar "$BuildTools\lib\apksigner.jar" sign --v4-signing-enabled false --ks $Keystore `
+    --ks-pass pass:android --key-pass pass:android --out $Apk "$Build\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
+
+Copy-Item "$App\privapp-permissions-pifmanager.xml" "$Out\system\etc\permissions\"
+Write-Host "Built $Apk"

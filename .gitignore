@@ -1,0 +1,6 @@
+build/
+out/
+# Signing key: its cert is pinned in system_server's hooks. Keep it local, never commit it.
+*.jks
+*.keystore
+*.idsig
