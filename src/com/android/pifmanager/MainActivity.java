@@ -123,8 +123,8 @@ public final class MainActivity extends Activity {
             { "spoofProps", "System properties", "Hide ROM properties from DroidGuard" },
             { "spoofProvider", "Keystore provider", "Intercept attestation in AndroidKeyStore" },
             { "spoofKeybox", "Keybox attestation", "Sign attestation with the active keybox" },
-            { "spoofBrokenTee", "Broken-TEE fallback", "Use software keypair + keybox cert if hardware TEE fails" },
-            { "forceSoftwareTee", "Force software TEE", "Always bypass hardware TEE/StrongBox for attestation keys" },
+            { "spoofBrokenTee", "Broken-TEE fallback", "Software key when the TEE fails" },
+            { "forceSoftwareTee", "Force software TEE", "Skip TEE and StrongBox always" },
             { "spoofSignature", "Release signature", "Present the AOSP release signature" },
             { "spoofVendingBuild", "Play Store build", "Apply the fingerprint to Play Store" },
             { "spoofVendingSdk", "Play Store legacy SDK", "Report SDK 32 for the legacy verdict" }
@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
 
     private static final String[][] APP_TOGGLES = {
             { "spoofPixelProps", "Pixel features", "Pixel model properties for Google apps" },
-            { "spoofPhotos", "Google Photos", "Pixel XL profile for original-quality backup" },
+            { "spoofPhotos", "Google Photos", "Original-quality backup" },
             { "spoofTensorFeatures", "Tensor features", "Unlock Tensor-only Google features" },
             { "spoofSnapchat", "Snapchat", "Device profile for Snapchat" }
     };
@@ -149,7 +149,7 @@ public final class MainActivity extends Activity {
 
     private static final String KEY_USB_DEBUG = "persist.sys.nischaydebug";
     private static final String[] USB_DEBUG_TOGGLE = {
-            KEY_USB_DEBUG, "USB debugging", "Toggle persist.sys.nischaydebug (1/0) live without reboot"
+            KEY_USB_DEBUG, "USB debugging", "Applies live"
     };
     private static final String[] DEBUG_TOGGLE = {
             "DEBUG", "Debug logging", "Verbose hook logs in logcat"
@@ -228,6 +228,7 @@ public final class MainActivity extends Activity {
     private int cOutline;
     private int cError;
     private int cSuccess;
+    private boolean night;
     private TouchSpotlight spotlight;
     private View selectedTile;
 
@@ -254,7 +255,6 @@ public final class MainActivity extends Activity {
     private LinearLayout thermalList;
     private LinearLayout touchList;
     private TextView touchHalSub;
-    private TextView thermalProfileSub;
     private TextView thermalStatusSub;
     private LinearLayout hmaList;
     private Switch hmaMasterSwitch;
@@ -265,7 +265,6 @@ public final class MainActivity extends Activity {
     private LinearLayout bottom;
     private HorizontalScrollView navScroll;
     private View navPill;
-    private View statusScrim;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -275,9 +274,13 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
 
         final FrameLayout root = new FrameLayout(this);
+        WindowManager wm = getWindowManager();
+        root.setBackground(backdrop(wm.isCrossWindowBlurEnabled()));
+        // battery saver and some power modes turn blur off and on: follow it
+        wm.addCrossWindowBlurEnabledListener(getMainExecutor(), on -> root.setBackground(backdrop(on)));
 
         // 0. Home
-        LinearLayout homePage = page(root, getString(R.string.app_name), "Play Integrity & Rootless Privacy");
+        LinearLayout homePage = page(root, getString(R.string.app_name), null);
         LinearLayout statusCard = card(homePage);
         statusCard.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
         statusCard.setPadding(dp(20), dp(20), dp(20), dp(8));
@@ -308,29 +311,29 @@ public final class MainActivity extends Activity {
         section(homePage, "Quick actions");
         LinearLayout quickCard = card(homePage);
         row(quickCard, R.drawable.ic_cloud, "Fetch latest Pixel Canary",
-                "Newest beta fingerprint, picked automatically", cOnSurface, v -> fetchCanary(null));
+                "Newest beta fingerprint", cOnSurface, v -> fetchCanary(null));
         row(quickCard, R.drawable.ic_key, "Import keybox.xml",
                 "Required for Strong integrity", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
         row(quickCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android without a full reboot", cOnSurface, v -> softReboot());
+                "Restart Android only", cOnSurface, v -> softReboot());
 
         // 1. Fingerprint
         LinearLayout fpPage = page(root, "Fingerprint", null);
         section(fpPage, "Pixel Canary");
         LinearLayout canaryCard = card(fpPage);
         row(canaryCard, R.drawable.ic_cloud, "Fetch latest Pixel Canary",
-                "Newest beta fingerprint, picked automatically", cOnSurface, v -> fetchCanary(null));
+                "Newest beta fingerprint", cOnSurface, v -> fetchCanary(null));
         row(canaryCard, R.drawable.ic_tab_device, "Choose Canary device",
-                "Pick the Pixel model to imitate", cOnSurface, v -> pickDeviceAndFetch());
+                "Pixel model to imitate", cOnSurface, v -> pickDeviceAndFetch());
 
         section(fpPage, "pif.prop");
         LinearLayout pifCard = card(fpPage);
         row(pifCard, R.drawable.ic_edit, "Edit pif.prop",
-                "Change values by hand", cOnSurface, v -> showEditPifDialog());
+                "By hand", cOnSurface, v -> showEditPifDialog());
         row(pifCard, R.drawable.ic_upload, "Import pif.prop",
-                "Load a file from storage", cOnSurface, v -> pickFile(REQ_PICK_PIF_PROP));
+                "From storage", cOnSurface, v -> pickFile(REQ_PICK_PIF_PROP));
         row(pifCard, R.drawable.ic_restore, "Reset to default",
-                "Restore the pif.prop bundled with this app", cError, v -> confirm(
+                "Back to the bundled pif.prop", cError, v -> confirm(
                         "Reset pif.prop?",
                         "Your custom fingerprint and toggles are replaced by the built-in default.",
                         "Reset", this::resetPifToApkDefault));
@@ -340,32 +343,32 @@ public final class MainActivity extends Activity {
         section(integrityPage, "Keybox");
         LinearLayout kbCard = card(integrityPage);
         row(kbCard, R.drawable.ic_key, "Import keybox.xml",
-                "Load a hardware or RKP keybox for Strong integrity", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
+                "Hardware or RKP keybox", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
         row(kbCard, R.drawable.ic_bolt, "Generate software keybox",
-                "Create a fresh EC + RSA keybox for broken-TEE attestation", cOnSurface,
+                "EC + RSA, for broken-TEE devices", cOnSurface,
                 v -> confirm(
                         "Generate software keybox?",
                         "Creates a fresh 3-tier EC (P-256) + RSA (2048-bit) keybox inside system_server and replaces the current keybox.\n\n"
                                 + "Self-signed software keyboxes fix broken-TEE attestation chains locally; Google Play Strong Integrity still requires a Google-signed keybox.",
                         "Generate", this::generateSoftwareKeybox));
-        row(kbCard, R.drawable.ic_tab_shield, "Inspect & check revocation (CRL)",
-                "Validate keybox certs against Google's live CRL", cOnSurface, v -> inspectKeyboxAndCrl());
+        row(kbCard, R.drawable.ic_tab_shield, "Check revocation",
+                "Against Google's live CRL", cOnSurface, v -> inspectKeyboxAndCrl());
         row(kbCard, R.drawable.ic_upload, "Export keybox.xml",
-                "Save active keybox.xml to storage", cOnSurface, v -> startExportKeybox());
+                "Save to storage", cOnSurface, v -> startExportKeybox());
         row(kbCard, R.drawable.ic_delete, "Remove keybox",
-                "Fall back to Device integrity", cError, v -> confirm(
+                "Drops to Device integrity", cError, v -> confirm(
                         "Remove keybox?",
                         "You will need the keybox.xml file again to restore Strong integrity.",
                         "Remove", this::clearKeybox));
 
         section(integrityPage, "Remote Key Provisioning (RKP)");
         LinearLayout rkpCard = card(integrityPage);
-        rkpStatusSummary = row(rkpCard, R.drawable.ic_cloud, "RKP status & cert chains",
-                "Inspect TEE & StrongBox RKP hardware and certificates", cOnSurface, v -> showRkpInspector(false));
-        row(rkpCard, R.drawable.ic_restore, "Provision / refresh RKP keys",
-                "Request live Google RKP cert chains via rkpd", cOnSurface, v -> showRkpInspector(true));
+        rkpStatusSummary = row(rkpCard, R.drawable.ic_cloud, "RKP status",
+                "TEE and StrongBox chains", cOnSurface, v -> showRkpInspector(false));
+        row(rkpCard, R.drawable.ic_restore, "Refresh RKP keys",
+                "Live chains via rkpd", cOnSurface, v -> showRkpInspector(true));
         row(rkpCard, R.drawable.ic_edit, "Generate RKP CSR",
-                "Generate Base64 CBOR CSR from TEE or StrongBox", cOnSurface, v -> pickRkpCsrInstance());
+                "Base64 CBOR, TEE or StrongBox", cOnSurface, v -> pickRkpCsrInstance());
 
         section(integrityPage, "Play Integrity");
         LinearLayout piCard = card(integrityPage);
@@ -379,71 +382,75 @@ public final class MainActivity extends Activity {
         LinearLayout pxCard = card(featPage);
         modelSummary = row(pxCard, R.drawable.ic_tab_device, "PixelProps model", "",
                 cOnSurface, v -> pickPixelModel());
+        LinearLayout pxToggles = card(featPage);
         for (String[] t : APP_TOGGLES) {
-            switchRow(pxCard, t);
+            switchRow(pxToggles, t);
         }
 
         section(featPage, "System");
         LinearLayout sysCard = card(featPage);
         row(sysCard, R.drawable.ic_bolt, "Optimize and compile apps",
-                "Runs dexopt in the background to fix UI lag", cOnSurface, v -> triggerUiOptimize());
+                "Background dexopt for UI lag", cOnSurface, v -> triggerUiOptimize());
         row(sysCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android without a full reboot", cOnSurface, v -> softReboot());
-        Switch usbDebugSw = toggle(sysCard, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
+                "Restart Android only", cOnSurface, v -> softReboot());
+        LinearLayout sysToggles = card(featPage);
+        Switch usbDebugSw = toggle(sysToggles, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
         switches.put(USB_DEBUG_TOGGLE[0], usbDebugSw);
         usbDebugSw.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingSwitches) {
                 saveUsbDebugToggle(usbDebugSw, checked);
             }
         });
-        switchRow(sysCard, DEBUG_TOGGLE);
+        switchRow(sysToggles, DEBUG_TOGGLE);
 
         // 4. Device Profile: fixed header + recycled ListView of every installed app
         buildProfilesPage(root);
 
         // 5. Games
-        LinearLayout gamesPage = page(root, "Games", "GPU and CPU presets per app");
+        LinearLayout gamesPage = page(root, "Games", null);
         LinearLayout gmMasterCard = card(gamesPage);
         switchRow(gmMasterCard, GAME_TOGGLE);
         section(gamesPage, "Apps");
         gameList = card(gamesPage);
 
         // 6. Hide Apps (Rootless HMA-OSS)
-        LinearLayout hmaPage = page(root, "Hide Apps", "Rootless HMA-OSS · Built into system_server");
+        LinearLayout hmaPage = page(root, "Hide Apps", null);
         section(hmaPage, "Engine");
         LinearLayout hmaEngineCard = card(hmaPage);
         hmaStatusSub = row(hmaEngineCard, R.drawable.ic_tab_hide, "Service status",
                 "Checking system_server hook…", cOnSurface, v -> loadHmaState());
-        hmaMasterSwitch = toggle(hmaEngineCard, "Enable Hide My Applist",
-                "Filter app visibility & install sources with no Zygisk/LSPosed");
+        LinearLayout hmaToggles = card(hmaPage);
+        hmaMasterSwitch = toggle(hmaToggles, "Enable Hide My Applist",
+                "Hide apps and install sources");
         hmaMasterSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingHmaSwitch) {
                 updateHmaTopBool("enabled", checked,
                         checked ? "Hide My Applist enabled" : "Hide My Applist disabled");
             }
         });
-        hmaDetailLogSwitch = toggle(hmaEngineCard, "Detailed HMA logs",
-                "Log filtered package lookups under logcat tag PIF-HMA");
+        hmaDetailLogSwitch = toggle(hmaToggles, "Detailed HMA logs",
+                "Logcat tag PIF-HMA");
         hmaDetailLogSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingHmaSwitch) {
                 updateHmaTopBool("detailLog", checked,
                         checked ? "HMA detail logs enabled" : "HMA detail logs disabled");
             }
         });
-        hmaPresetSummary = row(hmaEngineCard, R.drawable.ic_tab_shield, "App presets (HMA-OSS)",
+        LinearLayout hmaTools = card(hmaPage);
+        hmaPresetSummary = row(hmaTools, R.drawable.ic_tab_shield, "App presets (HMA-OSS)",
                 "Inspect auto-detected detectors, root & Xposed apps",
                 cOnSurface, v -> showPresetInspector());
-        hmaTemplateSummary = row(hmaEngineCard, R.drawable.ic_tab_tune, "Hide list templates",
+        hmaTemplateSummary = row(hmaTools, R.drawable.ic_tab_tune, "Hide list templates",
                 "Create reusable app groups", cOnSurface, v -> showTemplateManager());
 
         section(hmaPage, "Protected target apps");
         hmaList = card(hmaPage);
 
         // 7. Thermal (Nish-thermalizer profiles, scene.json pins, NotGameTurbo touch)
-        buildThermalPage(page(root, "Thermal", "Thermal profile and per-app scenes"));
+        buildThermalPage(page(root, "Thermal", null));
 
         // 8. Game touch (Xiaomi touchfeature, NotGameTurbo port)
-        buildTouchPage(page(root, "Game touch", "Touch tuning while a game is in front"));
+        buildTouchPage(page(root, "Game touch", null));
 
         // 8. About
         buildAbout(page(root, "About", null));
@@ -451,12 +458,10 @@ public final class MainActivity extends Activity {
         // Floating glass bottom bar
         bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[] { cBg, cBg, cBg, withAlpha(cBg, 0.0f) }));
 
 
         navScroll = new HorizontalScrollView(this);
-        navScroll.setBackgroundColor(cSurface);
+        navScroll.setBackground(glass(0.11f, 0.08f, 28)); // same frosted glass as the cards
         navScroll.setClipToOutline(true);
         navScroll.setHorizontalScrollBarEnabled(false);
         navScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -468,9 +473,9 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         navPill = new View(this);
-        navPill.setBackground(rounded(cPrimaryContainer, 16));
+        navPill.setBackground(rounded(veil(0.1f), 16));
         FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(dp(64), dp(32), Gravity.TOP);
-        pillLp.topMargin = dp(12);
+        pillLp.topMargin = dp(10);
         navTrack.addView(navPill, pillLp);
 
         LinearLayout navRow = new LinearLayout(this);
@@ -502,14 +507,8 @@ public final class MainActivity extends Activity {
 
         bottom.addView(navScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(76)));
-        // solid strip behind the status bar so scrolled content never runs under the clock
-        statusScrim = new View(this);
-        statusScrim.setBackgroundColor(cBg);
-        root.addView(statusScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
         root.addView(bottom, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-        boolean night = cBg == 0xFF0A0A0A;
         spotlight = new TouchSpotlight(this, night ? 0x2EFFFFFF : 0x16000000, dp(150));
         root.addView(spotlight, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -527,13 +526,21 @@ public final class MainActivity extends Activity {
         });
 
         setContentView(root);
+        // a light blur keeps the wallpaper recognisable; needs the decor view, so after setContentView
+        // light blur of the wallpaper behind this opaque window (background blur has no effect here)
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+        getWindow().getAttributes().setBlurBehindRadius(dp(5));
         selectTab(TAB_HOME);
         refreshAll();
     }
 
     private LinearLayout page(FrameLayout parent, String title, String subtitle) {
         ScrollView sv = new ScrollView(this);
-        sv.setClipToPadding(false);
+        // content never slides under the status bar or the floating bar: both stay plain glass over the
+        // wallpaper (Android cannot blur the app's own content behind a view); edges fade softly instead
+        sv.setClipToPadding(true);
+        sv.setVerticalFadingEdgeEnabled(true);
+        sv.setFadingEdgeLength(dp(24));
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         sv.addView(content, new ViewGroup.LayoutParams(
@@ -561,19 +568,18 @@ public final class MainActivity extends Activity {
         if (insets == null) {
             return;
         }
-        statusScrim.getLayoutParams().height = insets.top;
-        statusScrim.requestLayout();
-        bottom.setPadding(insets.left, dp(32), insets.right, 0);
-        // flat bar reaches the screen edge; its items sit above the gesture inset
-        navScroll.setPadding(0, 0, 0, insets.bottom);
-        navScroll.getLayoutParams().height = dp(80) + insets.bottom;
+        // floating bar: inset from the edges, above the gesture area
+        bottom.setPadding(insets.left + dp(12), 0, insets.right + dp(12), insets.bottom + dp(8));
+        navScroll.getLayoutParams().height = dp(72);
         navScroll.requestLayout();
-        int navSpace = bottom.getHeight() + dp(8);
+        int navSpace = dp(72) + insets.bottom + dp(16); // pages stop 8dp above the bar
         for (View p : pages) {
-            boolean scroll = p instanceof ScrollView;
-            View target = scroll ? ((ScrollView) p).getChildAt(0) : p;
-            target.setPadding(dp(16) + insets.left, insets.top, dp(16) + insets.right,
-                    scroll ? navSpace : 0);
+            if (p instanceof ScrollView) {
+                p.setPadding(0, insets.top, 0, navSpace);
+                ((ScrollView) p).getChildAt(0).setPadding(dp(16) + insets.left, 0, dp(16) + insets.right, dp(8));
+            } else {
+                p.setPadding(dp(16) + insets.left, insets.top, dp(16) + insets.right, 0);
+            }
         }
         profileListView.setPadding(0, 0, 0, navSpace);
     }
@@ -630,15 +636,20 @@ public final class MainActivity extends Activity {
     // -------------------------------------------------------------------------
 
     private void buildThermalPage(LinearLayout page) {
-        section(page, "Profile");
+        LinearLayout head = new LinearLayout(this); // section label with the live sconfig on the right
+        head.setGravity(Gravity.BOTTOM);
+        head.setPadding(dp(20), dp(28), dp(20), dp(10));
+        head.addView(text("Profile", 13.0f, cOnSurfaceVar, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        thermalStatusSub = text("", 13.0f, cOnSurfaceVar, false);
+        thermalStatusSub.setOnClickListener(v -> refreshThermalStatus());
+        head.addView(thermalStatusSub);
+        page.addView(head);
         thermalTiles = card(page);
         thermalTiles.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
-        thermalTiles.setPadding(dp(12), dp(12), dp(12), dp(4));
+        thermalTiles.setPadding(dp(12), dp(12), dp(12), dp(12));
         renderProfileTiles();
 
-        section(page, "Now running");
-        thermalStatusSub = row(card(page), R.drawable.ic_restore, "Live status", "Checking…", cOnSurface,
-                v -> refreshThermalStatus());
 
         section(page, "Per-app scenes");
         thermalList = card(page);
@@ -656,13 +667,13 @@ public final class MainActivity extends Activity {
                 cOnSurface, v -> showTouchDiagnostics());
         if (!hasUsageAccess()) {
             row(hal, R.drawable.ic_key, "Usage access missing",
-                    "Games can't be detected. Tap to grant (the ROM's privapp XML normally does it)",
+                    "Needed to detect games. Tap to grant",
                     cError, v -> startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)));
         }
 
         section(page, "Built-in game list");
         Switch auto = toggle(card(page), "Game touch for known games",
-                "Genshin, PUBG, CODM, BGMI and the rest of the bundled list, with default tuning");
+                "Genshin, PUBG, CODM, BGMI and more");
         auto.setChecked(tc.autoGames());
         auto.setOnCheckedChangeListener((b, on) -> tc.setAutoGames(on));
 
@@ -717,9 +728,6 @@ public final class MainActivity extends Activity {
             sp.setMargins(dp(4), dp(4), dp(4), dp(4));
             line.addView(new View(this), sp);
         }
-        thermalProfileSub = text(thermalProfileLabel(cur), 14.0f, cOnSurfaceVar, false);
-        thermalProfileSub.setPadding(dp(8), dp(8), dp(8), dp(8));
-        thermalTiles.addView(thermalProfileSub);
     }
 
     private View profileTile(int iconRes, String label, boolean selected, View.OnClickListener onClick) {
@@ -727,7 +735,7 @@ public final class MainActivity extends Activity {
         tile.setGravity(Gravity.CENTER_VERTICAL);
         tile.setPadding(dp(14), 0, dp(10), 0);
         tile.setMinimumHeight(dp(60));
-        GradientDrawable bg = rounded(selected ? cPrimary : cSurfaceVar, 16);
+        GradientDrawable bg = rounded(selected ? cPrimary : veil(0.07f), 16);
         tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(selected ? cOnPrimary : cOnSurface,
                 0.12f)), bg, null));
         tile.setOnClickListener(onClick);
@@ -759,23 +767,72 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new OvershootInterpolator(2.2f)).start();
     }
 
+    /** Custom profile: every sconfig as a tile (number, then its name), 3 per row; tap applies and closes. */
     private void pickCustomSconfig() {
         ThermalConfig tc = ThermalConfig.get(this);
-        String[] labels = new String[ThermalConfig.SCONFIGS.length];
-        for (int i = 0; i < labels.length; i++) labels[i] = ThermalConfig.sconfigLabel(ThermalConfig.SCONFIGS[i]);
-        int cur = -1;
-        for (int i = 0; i < labels.length; i++) {
-            if (tc.profile().equals("sconfig:" + ThermalConfig.SCONFIGS[i])) cur = i;
+        final Dialog[] dlg = new Dialog[1];
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(16), 0, dp(16), dp(8));
+        LinearLayout line = null;
+        int n = ThermalConfig.SCONFIGS.length;
+        for (int i = 0; i < n; i++) {
+            if (i % 3 == 0) {
+                line = new LinearLayout(this);
+                grid.addView(line);
+            }
+            final int id = ThermalConfig.SCONFIGS[i];
+            final boolean sel = tc.profile().equals("sconfig:" + id);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setMinimumHeight(dp(68));
+            tile.setPadding(dp(6), dp(8), dp(6), dp(8));
+            tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(sel ? cOnPrimary : cOnSurface,
+                    0.12f)), rounded(sel ? cPrimary : veil(0.07f), 16), null));
+            tile.setStateListAnimator(pressScale(0.95f));
+            tile.setContentDescription("sconfig " + ThermalConfig.sconfigLabel(id) + (sel ? ", selected" : ""));
+            TextView num = text(String.valueOf(id), 20.0f, sel ? cOnPrimary : cOnSurface, true);
+            num.setGravity(Gravity.CENTER);
+            tile.addView(num);
+            TextView name = text(ThermalConfig.SCONFIG_NAMES[i], 12.0f,
+                    sel ? withAlpha(cOnPrimary, 0.75f) : cOnSurfaceVar, false);
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tile.addView(name);
+            tile.setOnClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                dlg[0].dismiss();
+                tc.setProfile("sconfig:" + id);
+                renderProfileTiles();
+                pop(selectedTile);
+                refreshThermalStatusSoon();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            line.addView(tile, lp);
         }
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("Fixed sconfig")
-                .setSingleChoiceItems(labels, cur, (d, which) -> {
-                    tc.setProfile("sconfig:" + ThermalConfig.SCONFIGS[which]);
-                    renderProfileTiles();
-                    pop(selectedTile);
-                    refreshThermalStatusSoon();
-                    d.dismiss();
-                }));
+        for (int k = n % 3; k != 0 && k < 3; k++) { // pad the last row so its tiles keep the grid width
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 0, 1.0f);
+            sp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            line.addView(new View(this), sp);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.addView(grid);
+        LinearLayout footer = new LinearLayout(this);
+        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        footer.setPadding(dp(20), dp(8), dp(20), dp(16));
+        footer.addView(button("Cancel", BTN_TONAL, cOnSurface, v -> dlg[0].dismiss()));
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sheetTitle("Fixed sconfig"));
+        // the grid scrolls inside at most 60% of the screen, so the title and Cancel stay put
+        wrap.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(dp(76) * ((n + 2) / 3) + dp(8), (int) (getResources().getDisplayMetrics().heightPixels * 0.6f))));
+        wrap.addView(footer);
+        dlg[0] = sheet(wrap);
     }
 
     /** After a change: the daemon applies it a moment later, so read the status again once it has. */
@@ -798,11 +855,10 @@ public final class MainActivity extends Activity {
             }
             boolean ours = new File(createDeviceProtectedStorageContext().getFilesDir(), "scene.json").exists();
             String scLabel = sc.matches("\\d+") ? ThermalConfig.sconfigLabel(Integer.parseInt(sc)) : sc;
-            String thermal = "Active sconfig: " + scLabel
-                    + "\nScene table: " + (ours ? "PifManager" : "vendor default");
+            String thermal = "Running sconfig " + scLabel;
             boolean halOk = TouchFeature.available();
-            String touch = halOk ? "Connected. Game mode follows the app in front"
-                    : "Unavailable: the vendor SELinux rules for priv_app are missing (see the release zip)";
+            String touch = halOk ? "Connected"
+                    : "Unavailable: vendor SELinux rules missing";
             mainHandler.post(() -> {
                 thermalStatusSub.setText(thermal);
                 touchHalSub.setText(touch);
@@ -999,7 +1055,7 @@ public final class MainActivity extends Activity {
     private LinearLayout group(LinearLayout parent) {
         LinearLayout g = new LinearLayout(this);
         g.setOrientation(LinearLayout.VERTICAL);
-        g.setBackground(rounded(cBg, 20));
+        g.setBackground(rounded(withAlpha(cBg, night ? 0.55f : 0.5f), 20));
         g.setClipToOutline(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1032,7 +1088,7 @@ public final class MainActivity extends Activity {
     private View segmented(LinearLayout parent, String[] labels, int[] mode,
             java.util.function.IntConsumer onPick) {
         LinearLayout bar = new LinearLayout(this);
-        bar.setBackground(rounded(cSurfaceVar, 14));
+        bar.setBackground(rounded(veil(0.07f), 14));
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
         TextView[] segs = new TextView[labels.length];
         Runnable paint = () -> {
@@ -1186,11 +1242,6 @@ public final class MainActivity extends Activity {
         appTitle.setPadding(0, dp(18), 0, dp(6));
         hero.addView(appTitle);
 
-        TextView tagline = text("Play Integrity, thermal profiles and game touch for ColorOS, without root.",
-                15.0f, cOnSurfaceVar, false);
-        tagline.setGravity(Gravity.CENTER_HORIZONTAL);
-        tagline.setLineSpacing(dp(3), 1.0f);
-        hero.addView(tagline);
 
         String ver;
         long code;
@@ -1207,25 +1258,8 @@ public final class MainActivity extends Activity {
         chip.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        chipLp.topMargin = dp(16);
+        chipLp.topMargin = dp(12);
         hero.addView(chip, chipLp);
-
-        section(container, "Inside the app");
-        LinearLayout feats = card(container);
-        feats.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
-        feats.setPadding(dp(12), dp(12), dp(12), dp(12));
-        String[] names = {"Integrity", "Thermal", "Touch", "Hide Apps"};
-        String[] labels = {"Integrity", "Thermal", "Game touch", "Hide apps"};
-        int[] icons = {R.drawable.ic_tab_shield, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_hide};
-        LinearLayout line = null;
-        for (int i = 0; i < names.length; i++) {
-            if (i % 2 == 0) {
-                line = new LinearLayout(this);
-                feats.addView(line);
-            }
-            final int tab = Arrays.asList(TAB_LABELS).indexOf(names[i]);
-            line.addView(profileTile(icons[i], labels[i], false, v -> selectTab(tab)));
-        }
 
         section(container, "Developer");
         LinearLayout devCard = card(container);
@@ -1237,11 +1271,6 @@ public final class MainActivity extends Activity {
         link(commCard, R.drawable.ic_campaign, "Telegram channel", "t.me/Porthubstuff");
         link(commCard, R.drawable.ic_group, "Telegram group", "t.me/porthubofficial");
 
-        TextView footer = text("Made by @Nischay_12089", 13.0f, cOnSurfaceVar, false);
-        footer.setGravity(Gravity.CENTER_HORIZONTAL);
-        footer.setPadding(0, dp(28), 0, dp(8));
-        container.addView(footer, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void link(LinearLayout parent, int iconRes, String title, final String domainPath) {
@@ -1256,7 +1285,7 @@ public final class MainActivity extends Activity {
 
     private void loadPalette() {
         // Graphite: neutral greys with no hue, the ink itself as the accent. Colour is reserved for status.
-        boolean night = (getResources().getConfiguration().uiMode
+        night = (getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         cBg = night ? 0xFF0A0A0A : 0xFFF6F6F6;
@@ -1275,12 +1304,26 @@ public final class MainActivity extends Activity {
     }
 
     /** Card/bar surface: solid, with a hairline border (alphas kept for call-site compatibility, unused). */
+    /** Frosted pane: a faint light wash, brighter at the top, with a thin light edge. */
     private GradientDrawable glass(float topAlpha, float botAlpha, int radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(cSurface);
-        d.setStroke(Math.max(1, dp(1) / 2), cOutline);
+        int wash = 0xFFFFFFFF;
+        float boost = night ? 1.0f : 8.0f; // light mode: mostly-white panes over the wallpaper
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
+                withAlpha(wash, Math.min(1f, topAlpha * boost)), withAlpha(wash, Math.min(1f, botAlpha * boost)) });
+        if (night) d.setStroke(Math.max(1, dp(1) / 2), withAlpha(0xFFFFFFFF, 0.08f));
         d.setCornerRadius(dp(radiusDp));
         return d;
+    }
+
+    /** A translucent fill for things that sit on glass (badges, tiles, wells). */
+    private int veil(float alpha) {
+        return withAlpha(cOnSurface, night ? alpha : alpha * 0.8f);
+    }
+
+    /** Static backdrop: two soft neutral lights, so the glass above has something to frost. */
+    /** Neutral scrim over the blurred wallpaper; heavier when the system has blur switched off. */
+    private Drawable backdrop(boolean blurOn) {
+        return new android.graphics.drawable.ColorDrawable(withAlpha(cBg, blurOn ? (night ? 0.5f : 0.45f) : 0.85f));
     }
 
     private static int withAlpha(int color, float alpha) {
@@ -1327,17 +1370,12 @@ public final class MainActivity extends Activity {
     private LinearLayout card(LinearLayout parent) {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setBackground(glass(0.09f, 0.04f, 24));
+        ll.setBackground(glass(0.075f, 0.04f, 24));
         ll.setClipToOutline(true);
-        GradientDrawable divider = new GradientDrawable();
-        divider.setColor(cOutline);
-        divider.setSize(1, Math.max(1, dp(1) / 2));
-        // inset to the row text column (20 padding + 40 icon + 16 gap), like Material list dividers
-        ll.setDividerDrawable(new InsetDrawable(divider, dp(76), 0, dp(20), 0));
-        ll.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        ll.setPadding(0, dp(4), 0, dp(4));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(4);
+        lp.bottomMargin = dp(12);
         ll.setLayoutParams(lp);
         parent.addView(ll);
         return ll;
@@ -1345,7 +1383,7 @@ public final class MainActivity extends Activity {
 
     private Drawable badge(int iconRes, int tintColor) {
         boolean err = tintColor == cError;
-        GradientDrawable bg = rounded(err ? withAlpha(cError, 0.14f) : cSurfaceVar, 12);
+        GradientDrawable bg = rounded(err ? withAlpha(cError, 0.14f) : veil(0.07f), 12);
         Drawable icon = getDrawable(iconRes).mutate();
         icon.setTint(err ? cError : cOnSurface);
         LayerDrawable ld = new LayerDrawable(new Drawable[] { bg, icon });
@@ -1443,20 +1481,18 @@ public final class MainActivity extends Activity {
 
     /** Material 3 switch track: 52x32 pill, primary when on, outlined surface-variant when off. */
     private Drawable m3Track() {
-        GradientDrawable on = rounded(cPrimary, 16);
-        on.setSize(dp(52), dp(32));
-        on.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
-        GradientDrawable off = rounded(cSurfaceVar, 16);
-        off.setStroke(Math.max(1, dp(3) / 2), withAlpha(cOnSurfaceVar, 0.55f));
-        off.setSize(dp(52), dp(32));
-        off.setPadding(dp(4), dp(4), dp(4), dp(4));
-        android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
-        d.setEnterFadeDuration(120);
-        d.setExitFadeDuration(120);
-        d.addState(new int[] { -android.R.attr.state_enabled }, withAlphaDrawable(off, 0.4f));
-        d.addState(new int[] { android.R.attr.state_checked }, on);
-        d.addState(new int[0], off);
-        return d;
+        int[][] states = { { -android.R.attr.state_enabled, android.R.attr.state_checked },
+                { -android.R.attr.state_enabled }, { android.R.attr.state_checked }, {} };
+        GradientDrawable t = new GradientDrawable();
+        t.setCornerRadius(dp(16));
+        t.setSize(dp(52), dp(32));
+        t.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
+        t.setColor(new ColorStateList(states, new int[] {
+                withAlpha(cPrimary, 0.38f), veil(0.04f), cPrimary, veil(0.08f) }));
+        t.setStroke(Math.max(1, dp(3) / 2), new ColorStateList(states, new int[] {
+                withAlpha(cPrimary, 0.0f), withAlpha(cOnSurfaceVar, 0.25f), cPrimary,
+                withAlpha(cOnSurfaceVar, night ? 0.6f : 0.4f) }));
+        return t;
     }
 
     /** Material 3 switch thumb: 24dp on-primary disc when on, 16dp outline-coloured disc when off. */
@@ -1504,10 +1540,13 @@ public final class MainActivity extends Activity {
         GradientDrawable c = new GradientDrawable();
         c.setShape(GradientDrawable.OVAL);
         c.setColor(color);
-        c.setSize(dp(sizeDp), dp(sizeDp)); // with the inset, every thumb state measures 32dp
-        int inset = dp((32 - sizeDp) / 2);
-        InsetDrawable d = new InsetDrawable(c, inset);
-        return d;
+        c.setSize(dp(sizeDp), dp(sizeDp));
+        // Every thumb state measures 32dp with the same 4dp optical inset: Switch shrinks the track by
+        // any thumb inset beyond the track's 4dp padding, so a smaller dot is padded inside instead.
+        int extra = dp((32 - sizeDp) / 2 - 4);
+        LayerDrawable padded = new LayerDrawable(new Drawable[] { c });
+        padded.setLayerInset(0, extra, extra, extra, extra);
+        return new InsetDrawable(padded, dp(4));
     }
 
     private void setHeadline(int dotColor, String title) {
@@ -1584,7 +1623,7 @@ public final class MainActivity extends Activity {
         }
         try {
             w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            w.getAttributes().setBlurBehindRadius(dp(24));
+            w.getAttributes().setBlurBehindRadius(dp(8));
         } catch (Throwable ignored) {
         }
     }
@@ -1631,7 +1670,7 @@ public final class MainActivity extends Activity {
         String summary = st.ok
                 ? ("Profile\t" + profile
                         + "\nSource\t" + (st.customPif ? "Custom override" : "Built-in default")
-                        + "\nKeybox\t" + (st.hasKeybox ? st.keyboxDesc : "Not loaded")
+                        + "\nKeybox\t" + (st.hasKeybox ? shortKeybox(st.keyboxDesc) : "Not loaded")
                         + "\nHide Apps\t" + hmaDesc)
                 : ("Profile\t" + profile
                         + "\nBridge\t" + st.keyboxDesc
@@ -1647,6 +1686,12 @@ public final class MainActivity extends Activity {
         bindHeadline(st);
         modelSummary.setText(modelLabel(props.get("pixelPropsModel")));
         syncSwitchesFromProp(currentPropText);
+    }
+
+    /** Home shows the keybox in one line; the full root warning lives in Integrity > Check revocation. */
+    private static String shortKeybox(String desc) {
+        int warn = desc.indexOf(" · ⚠");
+        return warn > 0 ? desc.substring(0, warn) + " ⚠" : desc;
     }
 
     private static String getSystemProp(String key, String def) {
@@ -2495,25 +2540,20 @@ public final class MainActivity extends Activity {
         if (multiSelect) {
             LinearLayout footer = new LinearLayout(this);
             footer.setGravity(Gravity.CENTER_VERTICAL);
-            footer.setPadding(dp(12), dp(10), dp(20), dp(16));
-            footer.addView(textButton("Clear", cError, v -> {
+            footer.setPadding(dp(16), dp(10), dp(16), dp(16));
+            footer.addView(button("Clear", BTN_TEXT, cError, v -> {
                 selected.clear();
                 adapter.notifyDataSetChanged();
             }));
             footer.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-            footer.addView(textButton("Cancel", cPrimary, v -> dlgRef[0].dismiss()));
-            Button doneBtn = textButton("Done", cOnPrimary, v -> {
+            footer.addView(button("Cancel", BTN_TONAL, cOnSurface, v -> dlgRef[0].dismiss()));
+            Button doneBtn = button("Done", BTN_FILLED, cOnPrimary, v -> {
                 dlgRef[0].dismiss();
                 if (onMultiDone != null) {
                     onMultiDone.accept(selected);
                 }
             });
-            doneBtn.setBackground(new RippleDrawable(
-                    ColorStateList.valueOf(withAlpha(cOnPrimary, 0.2f)),
-                    rounded(cPrimary, 20), null));
-            doneBtn.setPadding(dp(24), 0, dp(24), 0);
-            footer.addView(doneBtn, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+            footer.addView(doneBtn, gapBefore(doneBtn, dp(8)));
             container.addView(footer);
         }
 
@@ -2546,7 +2586,7 @@ public final class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         root.addView(page);
         pages.add(page);
-        pageHeader(page, "Device Profile", "Device identity, custom props and Tensor features per app");
+        pageHeader(page, "Device Profile", null);
 
         LinearLayout masterCard = card(page);
         switchRow(masterCard, PROFILE_TOGGLE);
@@ -3037,7 +3077,7 @@ public final class MainActivity extends Activity {
 
         hmaList.removeAllViews();
         row(hmaList, R.drawable.ic_add, "Add target app",
-                "Choose an app whose package visibility should be restricted", cPrimary, v -> {
+                "Choose an app to hide others from", cPrimary, v -> {
                     Set<String> excluded = new LinkedHashSet<>(targets);
                     openSingleAppPicker("Protect target app", excluded, false,
                             picked -> showHmaRuleEditor(picked.packageName, picked.label, picked.icon));
@@ -3470,20 +3510,14 @@ public final class MainActivity extends Activity {
             boolean showRemove, Runnable onRemove, Runnable onCancel, Runnable onSave) {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(12), dp(20), dp(20));
+        bar.setPadding(dp(16), dp(12), dp(16), dp(16));
         if (showRemove) {
-            bar.addView(textButton("Remove", cError, v -> onRemove.run()));
+            bar.addView(button("Remove", BTN_TEXT, cError, v -> onRemove.run()));
         }
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1.0f));
-        bar.addView(textButton("Cancel", cPrimary, v -> onCancel.run()));
-
-        Button saveBtn = textButton("Save", cOnPrimary, v -> onSave.run());
-        saveBtn.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(withAlpha(cOnPrimary, 0.2f)),
-                rounded(cPrimary, 20), null));
-        saveBtn.setPadding(dp(24), 0, dp(24), 0);
-        bar.addView(saveBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        bar.addView(button("Cancel", BTN_TONAL, cOnSurface, v -> onCancel.run()));
+        Button save = button("Save", BTN_FILLED, cOnPrimary, v -> onSave.run());
+        bar.addView(save, gapBefore(save, dp(8)));
         return bar;
     }
 
@@ -3516,7 +3550,11 @@ public final class MainActivity extends Activity {
         dlg.setContentView(frame);
         Window w = dlg.getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new InsetDrawable(rounded(cSurface, 28), dp(8)));
+            // frosted pane: the sheet blurs what is directly behind it, on top of the dimmed screen blur
+            GradientDrawable pane = rounded(withAlpha(cSurface, night ? 0.6f : 0.66f), 28);
+            if (night) pane.setStroke(Math.max(1, dp(1) / 2), withAlpha(0xFFFFFFFF, 0.08f));
+            w.setBackgroundDrawable(new InsetDrawable(pane, dp(8)));
+            w.setBackgroundBlurRadius(dp(16));
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.BOTTOM);
             w.setWindowAnimations(android.R.style.Animation_InputMethod); // slides up from the bottom
@@ -3569,17 +3607,41 @@ public final class MainActivity extends Activity {
                 }));
     }
 
+    private static final int BTN_TEXT = 0, BTN_TONAL = 1, BTN_FILLED = 2;
+
     private Button textButton(String title, int color, View.OnClickListener listener) {
+        return button(title, BTN_TEXT, color, listener);
+    }
+
+    /** Buttons share one height, padding and radius; the kind sets only the fill. */
+    private Button button(String title, int kind, int textColor, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(title);
         b.setAllCaps(false);
         b.setTextSize(15.0f);
-        b.setTextColor(color);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setBackground(ripple());
-        b.setStateListAnimator(null);
+        b.setFontVariationSettings("'wght' 560");
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(20), 0, dp(20), 0);
+        b.setGravity(Gravity.CENTER);
+        int fill = kind == BTN_FILLED ? cPrimary : kind == BTN_TONAL ? veil(0.09f) : 0;
+        int fg = kind == BTN_FILLED ? cOnPrimary : textColor;
+        b.setTextColor(fg);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(fg, 0.16f)),
+                kind == BTN_TEXT ? null : rounded(fill, 24), rounded(0xFFFFFFFF, 24)));
+        b.setStateListAnimator(pressScale(0.96f));
         b.setOnClickListener(listener);
+        b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
         return b;
+    }
+
+    private static LinearLayout.LayoutParams gapBefore(View v, int px) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+        lp.leftMargin = px;
+        return lp;
     }
 
     private void savePifAndRestart(final String propText, final String okMessage) {
