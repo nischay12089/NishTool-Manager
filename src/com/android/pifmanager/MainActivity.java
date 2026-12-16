@@ -113,7 +113,7 @@ public final class MainActivity extends Activity {
             R.drawable.ic_group,
             R.drawable.ic_tab_games,
             R.drawable.ic_tab_hide,
-            R.drawable.ic_bolt,
+            R.drawable.ic_thermo,
             R.drawable.ic_touch,
             R.drawable.ic_tab_info
     };
@@ -227,6 +227,9 @@ public final class MainActivity extends Activity {
     private int cOnPrimaryContainer;
     private int cOutline;
     private int cError;
+    private int cSuccess;
+    private TouchSpotlight spotlight;
+    private View selectedTile;
 
     private int currentTab = TAB_HOME;
     private int busy;
@@ -482,6 +485,7 @@ public final class MainActivity extends Activity {
             tabItem.setGravity(Gravity.CENTER);
             tabItem.setSoundEffectsEnabled(false);
             tabItem.setOnClickListener(v -> selectTab(tabIdx));
+            tabItem.setStateListAnimator(pressScale(0.92f));
 
             tabIcons[i] = new ImageView(this);
             tabIcons[i].setImageResource(TAB_ICONS[i]);
@@ -505,6 +509,10 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.TOP));
         root.addView(bottom, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        boolean night = cBg == 0xFF0A0A0A;
+        spotlight = new TouchSpotlight(this, night ? 0x2EFFFFFF : 0x16000000, dp(150));
+        root.addView(spotlight, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         root.setOnApplyWindowInsetsListener((v, windowInsets) -> {
             insets = windowInsets.getInsets(
@@ -537,13 +545,14 @@ public final class MainActivity extends Activity {
     }
 
     private void pageHeader(LinearLayout content, String title, String subtitle) {
-        TextView titleView = text(title, 34.0f, cOnSurface, false);
-        titleView.setTypeface(Typeface.create(Typeface.SERIF, 600, false));
-        titleView.setPadding(dp(20), dp(36), dp(20), subtitle == null ? dp(12) : 0);
+        TextView titleView = text(title, 32.0f, cOnSurface, false);
+        bold(titleView);
+        titleView.setLetterSpacing(-0.01f);
+        titleView.setPadding(dp(20), dp(40), dp(20), subtitle == null ? dp(8) : 0);
         content.addView(titleView);
         if (subtitle != null) {
-            TextView subView = text(subtitle, 14.0f, cOnSurfaceVar, false);
-            subView.setPadding(dp(20), dp(6), dp(20), dp(12));
+            TextView subView = text(subtitle, 15.0f, cOnSurfaceVar, false);
+            subView.setPadding(dp(20), dp(6), dp(20), dp(8));
             content.addView(subView);
         }
     }
@@ -573,12 +582,29 @@ public final class MainActivity extends Activity {
         float targetX = dp(NAV_PAD) + (dp(TAB_W) * idx) + dp((TAB_W - 64) / 2);
         if (idx != currentTab) {
             View p = pages.get(idx);
-            p.setAlpha(0.0f);
-            p.setTranslationY(dp(16));
-            p.animate().alpha(1.0f).translationY(0.0f).setDuration(220L)
-                    .setInterpolator(new DecelerateInterpolator()).start();
-            navPill.animate().translationX(targetX).setDuration(380L)
-                    .setInterpolator(new OvershootInterpolator(1.1f)).start();
+            View content = p instanceof ScrollView ? ((ScrollView) p).getChildAt(0) : null;
+            if (content instanceof ViewGroup) {
+                // header, sections and cards rise in one after another
+                ViewGroup g = (ViewGroup) content;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View c = g.getChildAt(i);
+                    c.animate().cancel();
+                    if (i > 12) {
+                        c.setAlpha(1.0f);
+                        c.setTranslationY(0.0f);
+                        continue;
+                    }
+                    c.setAlpha(0.0f);
+                    c.setTranslationY(dp(14));
+                    c.animate().alpha(1.0f).translationY(0.0f).setStartDelay(i * 24L).setDuration(340L)
+                            .setInterpolator(EASE).start();
+                }
+            } else {
+                p.setAlpha(0.0f);
+                p.animate().alpha(1.0f).setDuration(240L).setInterpolator(EASE).start();
+            }
+            navPill.animate().translationX(targetX).setDuration(420L)
+                    .setInterpolator(new OvershootInterpolator(1.0f)).start();
             currentTab = idx;
         } else {
             navPill.setTranslationX(targetX);
@@ -652,8 +678,8 @@ public final class MainActivity extends Activity {
     }
 
     private static final String[] TILE_LABELS = {"Auto", "Balanced", "Performance", "Battery", "No limits", "Gaming"};
-    private static final int[] TILE_ICONS = {R.drawable.ic_restore, R.drawable.ic_tab_shield, R.drawable.ic_bolt,
-            R.drawable.ic_power, R.drawable.ic_campaign, R.drawable.ic_tab_games, R.drawable.ic_edit};
+    private static final int[] TILE_ICONS = {R.drawable.ic_auto, R.drawable.ic_balance, R.drawable.ic_bolt,
+            R.drawable.ic_battery, R.drawable.ic_gauge, R.drawable.ic_tab_games, R.drawable.ic_tab_tune};
 
     /** Preset grid: one tile per profile (2 per row), the active one filled; a hint line under it. */
     private void renderProfileTiles() {
@@ -672,15 +698,19 @@ public final class MainActivity extends Activity {
             final String id = isCustom ? null : ThermalConfig.PROFILE_IDS[i];
             boolean sel = isCustom ? custom : id.equals(cur);
             String label = isCustom ? (custom ? "sconfig " + cur.substring(8) : "Custom") : TILE_LABELS[i];
-            line.addView(profileTile(TILE_ICONS[i], label, sel, v -> {
+            View tile = profileTile(TILE_ICONS[i], label, sel, v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 if (isCustom) {
                     pickCustomSconfig();
                 } else {
                     tc.setProfile(id);
                     renderProfileTiles();
+                    pop(selectedTile);
                     refreshThermalStatusSoon();
                 }
-            }));
+            });
+            if (sel) selectedTile = tile;
+            line.addView(tile);
         }
         if (n % 2 == 1) { // keep the last tile half-width: spacer with the same margins as a tile
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, 0, 1.0f);
@@ -695,16 +725,20 @@ public final class MainActivity extends Activity {
     private View profileTile(int iconRes, String label, boolean selected, View.OnClickListener onClick) {
         LinearLayout tile = new LinearLayout(this);
         tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setPadding(dp(16), 0, dp(12), 0);
-        tile.setMinimumHeight(dp(56));
+        tile.setPadding(dp(14), 0, dp(10), 0);
+        tile.setMinimumHeight(dp(60));
         GradientDrawable bg = rounded(selected ? cPrimary : cSurfaceVar, 16);
-        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(cOnSurface, 0.12f)), bg, null));
+        tile.setBackground(new RippleDrawable(ColorStateList.valueOf(withAlpha(selected ? cOnPrimary : cOnSurface,
+                0.12f)), bg, null));
         tile.setOnClickListener(onClick);
+        tile.setStateListAnimator(pressScale(0.95f));
+        tile.setSelected(selected);
+        tile.setContentDescription(label + (selected ? ", selected" : ""));
         ImageView iv = new ImageView(this);
         iv.setImageResource(iconRes);
-        iv.setImageTintList(ColorStateList.valueOf(selected ? cOnPrimary : cOnSurfaceVar));
+        iv.setImageTintList(ColorStateList.valueOf(selected ? cOnPrimary : cOnSurface));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
-        ilp.rightMargin = dp(10);
+        ilp.rightMargin = dp(12);
         tile.addView(iv, ilp);
         TextView tv = text(label, 14.0f, selected ? cOnPrimary : cOnSurface, true);
         tv.setSingleLine(true);
@@ -714,6 +748,15 @@ public final class MainActivity extends Activity {
         lp.setMargins(dp(4), dp(4), dp(4), dp(4));
         tile.setLayoutParams(lp);
         return tile;
+    }
+
+    /** The newly chosen tile lands with a small spring. */
+    private void pop(View v) {
+        if (v == null) return;
+        v.setScaleX(0.92f);
+        v.setScaleY(0.92f);
+        v.animate().scaleX(1.0f).scaleY(1.0f).setDuration(360L)
+                .setInterpolator(new OvershootInterpolator(2.2f)).start();
     }
 
     private void pickCustomSconfig() {
@@ -729,6 +772,7 @@ public final class MainActivity extends Activity {
                 .setSingleChoiceItems(labels, cur, (d, which) -> {
                     tc.setProfile("sconfig:" + ThermalConfig.SCONFIGS[which]);
                     renderProfileTiles();
+                    pop(selectedTile);
                     refreshThermalStatusSoon();
                     d.dismiss();
                 }));
@@ -813,10 +857,9 @@ public final class MainActivity extends Activity {
     }
 
     private static String touchSummary(JSONObject a) {
-        if (a == null || !a.optBoolean("touch")) return "Game touch off";
-        return "Game touch" + (a.optBoolean("super", true) ? " + super report" : "")
-                + (a.optBoolean("expert", false) ? " · expert " + a.optInt("preset", ThermalConfig.EXPERT_DEF)
-                        : " · custom tuning");
+        if (a == null || !a.optBoolean("touch")) return "Off";
+        return (a.optBoolean("expert", false) ? "Expert preset " + a.optInt("preset", ThermalConfig.EXPERT_DEF)
+                : "Custom tuning") + (a.optBoolean("super", true) ? " · super report" : "");
     }
 
     /** Sheet with the app header, the given body and Remove / Cancel / Save. */
@@ -889,31 +932,48 @@ public final class MainActivity extends Activity {
 
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        section(body, "Mode");
+        body.setPadding(dp(12), 0, dp(12), 0);
+
+        LinearLayout modeCard = group(body);
         // a newly added game gets game touch on: that is why it is being added
-        Switch touch = toggle(body, "Game touch", "Touchfeature game mode while this app is in front");
+        Switch touch = toggle(modeCard, "Game touch", "Touchfeature game mode while this app is in front");
         touch.setChecked(cur.optBoolean("touch", true));
-        Switch superReport = toggle(body, "Super report rate", "Highest touch sampling rate");
+        Switch superReport = toggle(modeCard, "Super report rate", "Highest touch sampling rate");
         superReport.setChecked(cur.optBoolean("super", true));
-        Switch expert = toggle(body, "Expert preset", "One preset instead of the five sliders");
-        expert.setChecked(cur.optBoolean("expert", false));
-        section(body, "Tuning");
-        SeekBar preset = thermalSlider(body, "Expert preset", ThermalConfig.EXPERT_MIN, ThermalConfig.EXPERT_MAX,
-                cur.optInt("preset", ThermalConfig.EXPERT_DEF));
+
+        groupLabel(body, "Tuning");
+        LinearLayout tuneCard = group(body);
+        tuneCard.setPadding(0, dp(12), 0, dp(8));
+        // Custom = the five sliders; Expert 1-3 = one touchfeature preset instead
+        String[] modes = {"Custom", "Expert 1", "Expert 2", "Expert 3"};
+        int[] mode = { cur.optBoolean("expert", false) ? cur.optInt("preset", ThermalConfig.EXPERT_DEF) : 0 };
+        LinearLayout sliders = new LinearLayout(this);
+        sliders.setOrientation(LinearLayout.VERTICAL);
+        View seg = segmented(tuneCard, modes, mode, which -> {
+            sliders.animate().cancel();
+            sliders.setVisibility(which == 0 ? View.VISIBLE : View.GONE);
+            if (which == 0) {
+                sliders.setAlpha(0f);
+                sliders.animate().alpha(1f).setDuration(220L).setInterpolator(EASE).start();
+            }
+        });
+        TextView hint = text("Expert presets are the touch HAL's own tunings; Custom sets each value.",
+                13.0f, cOnSurfaceVar, false);
+        hint.setPadding(dp(16), dp(10), dp(16), dp(4));
+        tuneCard.addView(hint);
+        tuneCard.addView(sliders);
+        sliders.setVisibility(mode[0] == 0 ? View.VISIBLE : View.GONE);
         SeekBar[] tune = new SeekBar[ThermalConfig.TUNE_MODES.length];
         for (int i = 0; i < tune.length; i++) {
-            tune[i] = thermalSlider(body, ThermalConfig.TUNE_LABELS[i], 0, ThermalConfig.TUNE_MAX[i],
-                    cur.optInt("t" + ThermalConfig.TUNE_MODES[i], ThermalConfig.TUNE_DEF));
+            tune[i] = slider(sliders, ThermalConfig.TUNE_LABELS[i], ThermalConfig.TUNE_MAX[i],
+                    cur.optInt("t" + ThermalConfig.TUNE_MODES[i], ThermalConfig.TUNE_DEF), ThermalConfig.TUNE_DEF);
         }
         CompoundButton.OnCheckedChangeListener sync = (b, on) -> {
             boolean t = touch.isChecked();
             superReport.setEnabled(t);
-            expert.setEnabled(t);
-            preset.setEnabled(t && expert.isChecked());
-            for (SeekBar sb : tune) sb.setEnabled(t && !expert.isChecked());
+            setGroupEnabled(tuneCard, t);
         };
         touch.setOnCheckedChangeListener(sync);
-        expert.setOnCheckedChangeListener(sync);
         sync.onCheckedChanged(null, false);
 
         appSheet(pkg, appLabel, appIcon, has, body, () -> {
@@ -924,8 +984,8 @@ public final class MainActivity extends Activity {
                 JSONObject a = new JSONObject()
                         .put("touch", touch.isChecked())
                         .put("super", superReport.isChecked())
-                        .put("expert", expert.isChecked())
-                        .put("preset", preset.getProgress());
+                        .put("expert", mode[0] > 0)
+                        .put("preset", mode[0] > 0 ? mode[0] : cur.optInt("preset", ThermalConfig.EXPERT_DEF));
                 for (int i = 0; i < tune.length; i++) a.put("t" + ThermalConfig.TUNE_MODES[i], tune[i].getProgress());
                 tc.updateApp(pkg, a, List.of());
             } catch (JSONException e) {
@@ -935,34 +995,138 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private SeekBar thermalSlider(LinearLayout parent, String label, int min, int max, int value) {
+    /** A grouped block inside a sheet: the page colour, so it reads as an inset well on the sheet. */
+    private LinearLayout group(LinearLayout parent) {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        g.setBackground(rounded(cBg, 20));
+        g.setClipToOutline(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        parent.addView(g, lp);
+        return g;
+    }
+
+    private void groupLabel(LinearLayout parent, String title) {
+        TextView tv = text(title, 13.0f, cOnSurfaceVar, true);
+        tv.setPadding(dp(8), dp(20), dp(8), dp(2));
+        parent.addView(tv);
+    }
+
+    /** Dims the whole group once and disables everything inside it. */
+    private void setGroupEnabled(ViewGroup g, boolean on) {
+        g.animate().alpha(on ? 1.0f : 0.38f).setDuration(180L).start();
+        enableTree(g, on);
+    }
+
+    private static void enableTree(ViewGroup g, boolean on) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            c.setEnabled(on);
+            if (c instanceof ViewGroup) enableTree((ViewGroup) c, on);
+        }
+    }
+
+    /** Segmented control: one choice of a few, the chosen segment in ink. mode[0] holds the index. */
+    private View segmented(LinearLayout parent, String[] labels, int[] mode,
+            java.util.function.IntConsumer onPick) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setBackground(rounded(cSurfaceVar, 14));
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        TextView[] segs = new TextView[labels.length];
+        Runnable paint = () -> {
+            for (int i = 0; i < segs.length; i++) {
+                boolean on = i == mode[0];
+                segs[i].setBackground(on ? rounded(cPrimary, 10) : null);
+                segs[i].setTextColor(on ? cOnPrimary : cOnSurface);
+                segs[i].setSelected(on);
+            }
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView t = text(labels[i], 14.0f, cOnSurface, true);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setOnClickListener(v -> {
+                if (mode[0] == idx) return;
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                mode[0] = idx;
+                paint.run();
+                onPick.accept(idx);
+            });
+            t.setStateListAnimator(pressScale(0.94f));
+            segs[i] = t;
+            bar.addView(t, new LinearLayout.LayoutParams(0, dp(40), 1.0f));
+        }
+        paint.run();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(12), 0, dp(12), 0);
+        parent.addView(bar, lp);
+        return bar;
+    }
+
+    /** Discrete slider 0..max: thick track, ink fill, a tick per step, the value spelled out on the right. */
+    private SeekBar slider(LinearLayout parent, String label, int max, int value, int def) {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(20), dp(14), dp(20), 0);
+        head.setPadding(dp(16), dp(12), dp(16), 0);
         head.addView(text(label, 15.0f, cOnSurface, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        TextView t = text(String.valueOf(value), 13.0f, cOnPrimaryContainer, true);
-        t.setBackground(rounded(cPrimaryContainer, 12));
-        t.setPadding(dp(12), dp(4), dp(12), dp(4));
+        TextView t = text(sliderValue(value, def), 14.0f, cOnSurfaceVar, false);
         head.addView(t);
         parent.addView(head);
+
         SeekBar s = new SeekBar(this);
-        s.setMin(min);
+        s.setMin(0);
         s.setMax(max);
         s.setProgress(value);
-        s.setProgressTintList(ColorStateList.valueOf(cPrimary));
-        s.setThumbTintList(ColorStateList.valueOf(cPrimary));
-        s.setPadding(dp(20), dp(8), dp(20), dp(8));
+        GradientDrawable track = rounded(cSurfaceVar, 3);
+        GradientDrawable fill = rounded(cPrimary, 3);
+        LayerDrawable bar = new LayerDrawable(new Drawable[] {
+                track, new android.graphics.drawable.ClipDrawable(fill, Gravity.START,
+                        android.graphics.drawable.ClipDrawable.HORIZONTAL) });
+        bar.setId(0, android.R.id.background);
+        bar.setId(1, android.R.id.progress);
+        s.setProgressDrawable(bar);
+        s.setMinHeight(dp(6));
+        s.setMaxHeight(dp(6));
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(cPrimary);
+        thumb.setStroke(dp(4), cBg);
+        thumb.setSize(dp(24), dp(24));
+        s.setThumb(thumb);
+        s.setSplitTrack(false);
+        GradientDrawable tick = new GradientDrawable();
+        tick.setShape(GradientDrawable.OVAL);
+        tick.setColor(cOnSurfaceVar);
+        tick.setSize(dp(4), dp(4));
+        s.setTickMark(tick);
+        s.setPadding(dp(28), dp(10), dp(28), dp(10)); // thumb edge lines up with the label's 16dp inset
+        s.setContentDescription(label);
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean user) { t.setText(String.valueOf(p)); }
+            public void onProgressChanged(SeekBar sb, int p, boolean user) {
+                t.setText(sliderValue(p, def));
+                if (user) sb.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            }
             @Override
-            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStartTrackingTouch(SeekBar sb) {
+                sb.animate().scaleY(1.06f).setDuration(120L).start();
+            }
             @Override
-            public void onStopTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {
+                sb.animate().scaleY(1.0f).setDuration(200L).start();
+            }
         });
         parent.addView(s);
         return s;
+    }
+
+    private static String sliderValue(int v, int def) {
+        return v == def ? v + " · default" : String.valueOf(v);
     }
 
     private void showTouchDiagnostics() {
@@ -996,28 +1160,72 @@ public final class MainActivity extends Activity {
     }
 
     private void buildAbout(LinearLayout container) {
-        LinearLayout headerCard = card(container);
-        headerCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        headerCard.setPadding(dp(20), dp(28), dp(20), dp(24));
+        LinearLayout hero = card(container);
+        hero.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setPadding(dp(24), dp(32), dp(24), dp(28));
 
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_launcher);
-        headerCard.addView(icon, new LinearLayout.LayoutParams(dp(72), dp(72)));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        logo.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(28));
+            }
+        });
+        logo.setClipToOutline(true);
+        GradientDrawable rim = new GradientDrawable();
+        rim.setCornerRadius(dp(28));
+        rim.setStroke(Math.max(1, dp(1)), withAlpha(cOnSurface, 0.14f)); // the dark icon needs an edge on a dark card
+        logo.setForeground(rim);
+        logo.setContentDescription(getString(R.string.app_name) + " logo");
+        hero.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
 
-        TextView appTitle = text(getString(R.string.app_name), 22.0f, cOnSurface, false);
-        appTitle.setPadding(0, dp(12), 0, dp(2));
-        appTitle.setGravity(Gravity.CENTER_HORIZONTAL);
-        headerCard.addView(appTitle);
+        TextView appTitle = text(getString(R.string.app_name), 26.0f, cOnSurface, false);
+        bold(appTitle);
+        appTitle.setPadding(0, dp(18), 0, dp(6));
+        hero.addView(appTitle);
+
+        TextView tagline = text("Play Integrity, thermal profiles and game touch for ColorOS, without root.",
+                15.0f, cOnSurfaceVar, false);
+        tagline.setGravity(Gravity.CENTER_HORIZONTAL);
+        tagline.setLineSpacing(dp(3), 1.0f);
+        hero.addView(tagline);
 
         String ver;
+        long code;
         try {
-            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            ver = pi.versionName;
+            code = pi.getLongVersionCode();
         } catch (PackageManager.NameNotFoundException e) {
             ver = "?";
+            code = 0;
         }
-        TextView authorLine = text("@Nischay_12089  ·  v" + ver, 14.0f, cOnSurfaceVar, false);
-        authorLine.setGravity(Gravity.CENTER_HORIZONTAL);
-        headerCard.addView(authorLine);
+        TextView chip = text("Version " + ver + " · build " + code, 13.0f, cOnSurface, true);
+        chip.setBackground(rounded(cSurfaceVar, 12));
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipLp.topMargin = dp(16);
+        hero.addView(chip, chipLp);
+
+        section(container, "Inside the app");
+        LinearLayout feats = card(container);
+        feats.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
+        feats.setPadding(dp(12), dp(12), dp(12), dp(12));
+        String[] names = {"Integrity", "Thermal", "Touch", "Hide Apps"};
+        String[] labels = {"Integrity", "Thermal", "Game touch", "Hide apps"};
+        int[] icons = {R.drawable.ic_tab_shield, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_hide};
+        LinearLayout line = null;
+        for (int i = 0; i < names.length; i++) {
+            if (i % 2 == 0) {
+                line = new LinearLayout(this);
+                feats.addView(line);
+            }
+            final int tab = Arrays.asList(TAB_LABELS).indexOf(names[i]);
+            line.addView(profileTile(icons[i], labels[i], false, v -> selectTab(tab)));
+        }
 
         section(container, "Developer");
         LinearLayout devCard = card(container);
@@ -1028,6 +1236,12 @@ public final class MainActivity extends Activity {
         LinearLayout commCard = card(container);
         link(commCard, R.drawable.ic_campaign, "Telegram channel", "t.me/Porthubstuff");
         link(commCard, R.drawable.ic_group, "Telegram group", "t.me/porthubofficial");
+
+        TextView footer = text("Made by @Nischay_12089", 13.0f, cOnSurfaceVar, false);
+        footer.setGravity(Gravity.CENTER_HORIZONTAL);
+        footer.setPadding(0, dp(28), 0, dp(8));
+        container.addView(footer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void link(LinearLayout parent, int iconRes, String title, final String domainPath) {
@@ -1041,22 +1255,23 @@ public final class MainActivity extends Activity {
     }
 
     private void loadPalette() {
-        // Fixed palette: white + ink + ultramarine by day, the same idea on deep navy at night.
+        // Graphite: neutral greys with no hue, the ink itself as the accent. Colour is reserved for status.
         boolean night = (getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        cBg = night ? 0xFF0D0E18 : 0xFFFFFFFF;
-        cSurface = night ? 0xFF161827 : 0xFFF4F5F8;
-        cSurfaceVar = night ? 0xFF232638 : 0xFFE7E9F0;
-        cOnSurface = night ? 0xFFECEDF3 : 0xFF14110F;
-        cOnSurfaceVar = night ? 0xFF9A9EB2 : 0xFF5C6070;
-        cPrimary = night ? 0xFF8C96FF : 0xFF1D2BD8;
-        cOnPrimary = night ? 0xFF0D0E18 : 0xFFFFFFFF;
-        cPrimaryContainer = night ? 0xFF1F2560 : 0xFFE5E7FC;
-        cOnPrimaryContainer = night ? 0xFFD0D4FF : 0xFF131C96;
-        cTertiary = night ? 0xFF9A9EB2 : 0xFF5C6070;
-        cOutline = night ? 0xFF2A2D40 : 0xFFE1E3EA;
-        cError = night ? 0xFFFF9C94 : 0xFFC4271C;
+        cBg = night ? 0xFF0A0A0A : 0xFFF6F6F6;
+        cSurface = night ? 0xFF151515 : 0xFFFFFFFF;
+        cSurfaceVar = night ? 0xFF222222 : 0xFFECECEC;
+        cOnSurface = night ? 0xFFF2F2F2 : 0xFF0E0E0E;
+        cOnSurfaceVar = night ? 0xFF9E9E9E : 0xFF5E5E5E;
+        cPrimary = night ? 0xFFF2F2F2 : 0xFF0E0E0E;
+        cOnPrimary = night ? 0xFF0E0E0E : 0xFFFFFFFF;
+        cPrimaryContainer = night ? 0xFF2A2A2A : 0xFFE4E4E4;
+        cOnPrimaryContainer = cOnSurface;
+        cTertiary = night ? 0xFFE8B95A : 0xFFA86400; // warning amber (status only)
+        cSuccess = night ? 0xFF6BD38A : 0xFF1E8A3E;
+        cOutline = night ? 0xFF262626 : 0xFFE3E3E3;
+        cError = night ? 0xFFFF8A80 : 0xFFC62828;
     }
 
     /** Card/bar surface: solid, with a hairline border (alphas kept for call-site compatibility, unused). */
@@ -1093,13 +1308,19 @@ public final class MainActivity extends Activity {
         tv.setTextColor(color);
         if (medium) {
             tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tv.setFontVariationSettings("'wght' 500"); // ColorOS OpSans is variable: weight comes from its axis
         }
         return tv;
     }
 
+    private static void bold(TextView tv) {
+        tv.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+        tv.setFontVariationSettings("'wght' 700");
+    }
+
     private void section(LinearLayout parent, String title) {
-        TextView tv = text(title, 15.0f, cOnSurface, true);
-        tv.setPadding(dp(20), dp(24), dp(20), dp(10));
+        TextView tv = text(title, 13.0f, cOnSurfaceVar, true);
+        tv.setPadding(dp(20), dp(28), dp(20), dp(10));
         parent.addView(tv);
     }
 
@@ -1124,9 +1345,9 @@ public final class MainActivity extends Activity {
 
     private Drawable badge(int iconRes, int tintColor) {
         boolean err = tintColor == cError;
-        GradientDrawable bg = rounded(err ? withAlpha(cError, 0.16f) : cPrimaryContainer, 14);
+        GradientDrawable bg = rounded(err ? withAlpha(cError, 0.14f) : cSurfaceVar, 12);
         Drawable icon = getDrawable(iconRes).mutate();
-        icon.setTint(err ? cError : cOnPrimaryContainer);
+        icon.setTint(err ? cError : cOnSurface);
         LayerDrawable ld = new LayerDrawable(new Drawable[] { bg, icon });
         ld.setLayerInset(1, dp(9), dp(9), dp(9), dp(9));
         return ld;
@@ -1213,7 +1434,8 @@ public final class MainActivity extends Activity {
         sw.setBackground(ripple());
         sw.setTrackDrawable(m3Track());
         sw.setThumbDrawable(m3Thumb());
-        sw.setSwitchMinWidth(dp(52)); // Switch subtracts the thumb inset from its width, so pin M3's 52dp
+        sw.setSwitchMinWidth(dp(52)); // Switch subtracts the thumb inset from its width, so pin 52dp
+        sw.setOnClickListener(v -> v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK));
         parent.addView(sw, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return sw;
@@ -1225,10 +1447,13 @@ public final class MainActivity extends Activity {
         on.setSize(dp(52), dp(32));
         on.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
         GradientDrawable off = rounded(cSurfaceVar, 16);
-        off.setStroke(dp(2), cOnSurfaceVar);
+        off.setStroke(Math.max(1, dp(3) / 2), withAlpha(cOnSurfaceVar, 0.55f));
         off.setSize(dp(52), dp(32));
-        off.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
+        off.setPadding(dp(4), dp(4), dp(4), dp(4));
         android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+        d.setEnterFadeDuration(120);
+        d.setExitFadeDuration(120);
+        d.addState(new int[] { -android.R.attr.state_enabled }, withAlphaDrawable(off, 0.4f));
         d.addState(new int[] { android.R.attr.state_checked }, on);
         d.addState(new int[0], off);
         return d;
@@ -1240,6 +1465,39 @@ public final class MainActivity extends Activity {
         d.addState(new int[] { android.R.attr.state_checked }, disc(cOnPrimary, 24));
         d.addState(new int[0], disc(cOnSurfaceVar, 16));
         return d;
+    }
+
+    private Drawable withAlphaDrawable(Drawable d, float a) {
+        Drawable m = d.getConstantState().newDrawable().mutate();
+        m.setAlpha(Math.round(a * 255));
+        return m;
+    }
+
+    /** Pressed views shrink a little and spring back: the tap is felt before anything else happens. */
+    private android.animation.StateListAnimator pressScale(float scale) {
+        android.animation.StateListAnimator sla = new android.animation.StateListAnimator();
+        sla.addState(new int[] { android.R.attr.state_pressed }, scaleTo(scale, 90L));
+        sla.addState(new int[0], scaleTo(1.0f, 260L));
+        return sla;
+    }
+
+    private android.animation.Animator scaleTo(float scale, long ms) {
+        android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+        set.playTogether(
+                android.animation.ObjectAnimator.ofFloat(null, View.SCALE_X, scale),
+                android.animation.ObjectAnimator.ofFloat(null, View.SCALE_Y, scale));
+        set.setDuration(ms);
+        set.setInterpolator(EASE);
+        return set;
+    }
+
+    private static final android.view.animation.Interpolator EASE =
+            new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (spotlight != null) spotlight.track(ev);
+        return super.dispatchTouchEvent(ev);
     }
 
     private Drawable disc(int color, int sizeDp) {
@@ -1273,7 +1531,7 @@ public final class MainActivity extends Activity {
         } else if (st.keyboxDesc != null && st.keyboxDesc.contains("Software Keybox")) {
             setHeadline(cTertiary, "Software keybox");
         } else {
-            setHeadline(cPrimary, "Strong ready");
+            setHeadline(cSuccess, "Strong ready");
         }
     }
 
@@ -3174,7 +3432,9 @@ public final class MainActivity extends Activity {
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
         txt.setPadding(dp(16), 0, 0, 0);
-        txt.addView(text(label, 20.0f, cOnSurface, false));
+        TextView name = text(label, 20.0f, cOnSurface, false);
+        bold(name);
+        txt.addView(name);
         txt.addView(text(pkg, 13.0f, cOnSurfaceVar, false));
         hdr.addView(txt);
         parent.addView(hdr);
@@ -3238,15 +3498,25 @@ public final class MainActivity extends Activity {
     }
 
     private Dialog sheet(View content) {
+        LinearLayout frame = new LinearLayout(this);
+        frame.setOrientation(LinearLayout.VERTICAL);
+        View handle = new View(this);
+        handle.setBackground(rounded(withAlpha(cOnSurfaceVar, 0.5f), 2));
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(36), dp(4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.topMargin = dp(12);
+        frame.addView(handle, hlp);
+        frame.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        dlg.setContentView(content);
+        dlg.setContentView(frame);
         Window w = dlg.getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new InsetDrawable(
-                    rounded(withAlpha(cSurface, 0.94f), 28), dp(8)));
+            w.setBackgroundDrawable(new InsetDrawable(rounded(cSurface, 28), dp(8)));
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.BOTTOM);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod); // slides up from the bottom
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             applyBlurBehind(w);
         }
@@ -3269,7 +3539,7 @@ public final class MainActivity extends Activity {
 
     private TextView sheetTitle(String title) {
         TextView tv = text(title, 22.0f, cOnSurface, false);
-        tv.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
+        bold(tv);
         tv.setPadding(dp(20), dp(24), dp(20), dp(12));
         return tv;
     }

@@ -1,17 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Shield with a check mark, kept inside the 66dp adaptive-icon safe zone. -->
+<!-- N monogram (Nischay Tools) with two arcs off its right stem: signal, heat, touch ripple. Inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="@android:color/system_accent1_600"
-        android:pathData="M54,32L72,38.5V52C72,63 64.5,71.5 54,75C43.5,71.5 36,63 36,52V38.5Z" />
-    <path
-        android:pathData="M46,53.5L51.5,59L62.5,48"
-        android:strokeColor="@android:color/system_accent1_100"
-        android:strokeWidth="4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M64,34.95 A22,22 0 0 1 64,73.05" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.3"
+        android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M60.75,40.58 A15.5,15.5 0 0 1 60.75,67.42" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.6"
+        android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M34,72 V36 L54,72 V36" android:strokeColor="#FFF4F4F4"
+        android:strokeWidth="6.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>

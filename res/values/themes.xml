@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Fixed ink + ultramarine palette, light here, dark in values-night. Edge-to-edge;
+    <!-- Graphite palette (neutral greys, ink accent), light here, dark in values-night. Edge-to-edge;
          surfaces are drawn in MainActivity (loadPalette). -->
     <style name="AppTheme" parent="android:Theme.DeviceDefault.Light">
         <item name="android:windowActionBar">false</item>
@@ -23,7 +23,8 @@
     </style>
 
     <bool name="light_bars">true</bool>
-    <color name="bg">#FFFFFFFF</color>
-    <color name="surface">#FFF4F5F8</color>
-    <color name="accent">#FF1D2BD8</color>
+    <color name="icon_bg">#FF121212</color>
+    <color name="bg">#FFF6F6F6</color>
+    <color name="surface">#FFFFFFFF</color>
+    <color name="accent">#FF0E0E0E</color>
 </resources>

@@ -4,3 +4,4 @@ out/
 *.jks
 *.keystore
 *.idsig
+.uiux/
