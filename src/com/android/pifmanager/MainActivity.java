@@ -1640,6 +1640,9 @@ public final class MainActivity extends Activity {
         SpannableString sp = new SpannableString(summary);
         sp.setSpan(new TabStopSpan.Standard(dp(76)), 0, sp.length(),
                 Spanned.SPAN_INCLUSIVE_INCLUSIVE);
+        // hanging indent: a long value wraps under its value column, not under the labels
+        sp.setSpan(new android.text.style.LeadingMarginSpan.Standard(0, dp(76)), 0, sp.length(),
+                Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         statusText.setText(sp);
         bindHeadline(st);
         modelSummary.setText(modelLabel(props.get("pixelPropsModel")));

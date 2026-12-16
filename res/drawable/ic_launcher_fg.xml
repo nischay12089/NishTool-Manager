@@ -2,10 +2,10 @@
 <!-- N monogram (Nischay Tools) with two arcs off its right stem: signal, heat, touch ripple. Inside the 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M64,34.95 A22,22 0 0 1 64,73.05" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.3"
+    <path android:pathData="M66,34.95 A22,22 0 0 1 66,73.05" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.3"
         android:strokeWidth="4" android:strokeLineCap="round" />
-    <path android:pathData="M60.75,40.58 A15.5,15.5 0 0 1 60.75,67.42" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.6"
+    <path android:pathData="M62.75,40.58 A15.5,15.5 0 0 1 62.75,67.42" android:strokeColor="#FFF4F4F4" android:strokeAlpha="0.6"
         android:strokeWidth="4" android:strokeLineCap="round" />
-    <path android:pathData="M34,72 V36 L54,72 V36" android:strokeColor="#FFF4F4F4"
+    <path android:pathData="M33,72 V36 L53,72 V36" android:strokeColor="#FFF4F4F4"
         android:strokeWidth="6.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>
