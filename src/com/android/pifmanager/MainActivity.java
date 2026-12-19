@@ -230,6 +230,7 @@ public final class MainActivity extends Activity {
     private int cSuccess;
     private boolean night;
     private TouchSpotlight spotlight;
+    private FrameLayout rootView;
     private View selectedTile;
 
     private int currentTab = TAB_HOME;
@@ -272,12 +273,26 @@ public final class MainActivity extends Activity {
         startService(new Intent(this, GameService.class)); // in case it is not running since boot
         loadPalette();
         getWindow().setDecorFitsSystemWindows(false);
-
-        final FrameLayout root = new FrameLayout(this);
-        WindowManager wm = getWindowManager();
-        root.setBackground(backdrop(wm.isCrossWindowBlurEnabled()));
+        // the wallpaper blur comes from the theme (windowBlurBehind*), so it is there from the first frame.
+        // Recents would snapshot this see-through window on black and replay that black when reopening:
+        // without a screenshot, reopening goes straight to the live window.
+        setRecentsScreenshotEnabled(false);
         // battery saver and some power modes turn blur off and on: follow it
-        wm.addCrossWindowBlurEnabledListener(getMainExecutor(), on -> root.setBackground(backdrop(on)));
+        getWindowManager().addCrossWindowBlurEnabledListener(getMainExecutor(), on -> applyBackdrop());
+        buildUi();
+    }
+
+    /**
+     * Builds every page into a fresh root and shows it. Called once from onCreate and again when the
+     * theme flips (configChanges="uiMode"), so the window, its wallpaper and its blur are never torn down.
+     */
+    private void buildUi() {
+        switches.clear();
+        pages.clear();
+        profileVisible.clear();
+        final FrameLayout root = new FrameLayout(this);
+        rootView = root;
+        applyBackdrop();
 
         // 0. Home
         LinearLayout homePage = page(root, getString(R.string.app_name), null);
@@ -526,12 +541,22 @@ public final class MainActivity extends Activity {
         });
 
         setContentView(root);
-        // a light blur keeps the wallpaper recognisable; needs the decor view, so after setContentView
-        // light blur of the wallpaper behind this opaque window (background blur has no effect here)
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-        getWindow().getAttributes().setBlurBehindRadius(dp(5));
-        selectTab(TAB_HOME);
+        selectTab(currentTab);
         refreshAll();
+    }
+
+    /** Theme flipped while running: repaint in place instead of letting Android relaunch the activity. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean wasNight = night;
+        loadPalette();
+        if (night == wasNight) return;
+        // the theme's light-bar flags are only read at window creation, so set the bar icons here
+        int light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(night ? 0 : light, light);
+        buildUi();
     }
 
     private LinearLayout page(FrameLayout parent, String title, String subtitle) {
@@ -1322,8 +1347,11 @@ public final class MainActivity extends Activity {
 
     /** Static backdrop: two soft neutral lights, so the glass above has something to frost. */
     /** Neutral scrim over the blurred wallpaper; heavier when the system has blur switched off. */
-    private Drawable backdrop(boolean blurOn) {
-        return new android.graphics.drawable.ColorDrawable(withAlpha(cBg, blurOn ? (night ? 0.5f : 0.45f) : 0.85f));
+    /** Root background: the glass scrim over the blurred wallpaper (thicker when blur is off). */
+    private void applyBackdrop() {
+        if (rootView == null) return;
+        float a = getWindowManager().isCrossWindowBlurEnabled() ? (night ? 0.5f : 0.45f) : 0.85f;
+        rootView.setBackground(new android.graphics.drawable.ColorDrawable(withAlpha(cBg, a)));
     }
 
     private static int withAlpha(int color, float alpha) {

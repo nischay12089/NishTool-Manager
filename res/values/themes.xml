@@ -8,6 +8,11 @@
         <!-- the wallpaper shows through; MainActivity blurs it and lays a neutral scrim on top -->
         <item name="android:windowShowWallpaper">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
+        <!-- blur the wallpaper from the window's first frame (set in code it lands a frame late) -->
+        <item name="android:windowBlurBehindEnabled">true</item>
+        <item name="android:windowBlurBehindRadius">5dp</item>
+        <!-- no splash icon floating over the launcher: the app appears directly -->
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:colorControlActivated">@color/accent</item>
         <item name="android:alertDialogTheme">@style/AppDialog</item>
