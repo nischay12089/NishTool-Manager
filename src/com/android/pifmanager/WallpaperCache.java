@@ -42,10 +42,18 @@ final class WallpaperCache {
         return c == null ? "-" : Integer.toHexString(c.toArgb());
     }
 
-    /** The cached copy if it still matches the current wallpaper, else null. Cheap enough for onCreate. */
-    static Bitmap cached(Context ctx) {
+    /**
+     * The cached copy if it still matches the current wallpaper. A stale copy is deleted, never shown: the
+     * caller reads the new wallpaper instead (or falls back to the system one if it cannot).
+     */
+    static synchronized Bitmap cached(Context ctx) {
         File f = file(ctx);
-        if (!f.isFile() || !signature(ctx).equals(readSig(ctx))) return null;
+        if (!f.isFile()) return null;
+        if (!signature(ctx).equals(readSig(ctx))) {
+            f.delete();
+            sigFile(ctx).delete();
+            return null;
+        }
         return BitmapFactory.decodeFile(f.getPath());
     }
 
@@ -58,7 +66,7 @@ final class WallpaperCache {
     }
 
     /** Reads the live wallpaper and refreshes the cache. Slow (full-size decode): call off the UI thread. */
-    static Bitmap refresh(Context ctx) {
+    static synchronized Bitmap refresh(Context ctx) {
         try {
             WallpaperManager wm = WallpaperManager.getInstance(ctx);
             if (wm.getWallpaperInfo() != null) { // live wallpaper: no still image to draw

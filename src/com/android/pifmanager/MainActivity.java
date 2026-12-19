@@ -294,12 +294,10 @@ public final class MainActivity extends Activity {
                     | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(cBg));
             WallpaperManager.getInstance(this).addOnColorsChangedListener(wallListener, mainHandler);
-        } else {
-            // Fallback, the system wallpaper through a see-through window: the blur comes from the theme
-            // (windowBlurBehind*). Recents would snapshot this window on black and replay that black when
-            // reopening: without a screenshot, reopening goes straight to the live window.
-            setRecentsScreenshotEnabled(false);
         }
+        // No recents snapshot: reopening replays it before the live window, and it would show the old
+        // wallpaper after a change (or, in the see-through fallback, black). Reopening draws live instead.
+        setRecentsScreenshotEnabled(false);
         // From the app drawer ColorOS shows a launch splash (OplusStartingSurface) and parks it behind this
         // see-through window for ~2 s. Its background is transparent in the theme so it hides nothing; this
         // drops it the moment the app is ready where the launcher lets the app take over the splash exit.
@@ -1407,21 +1405,37 @@ public final class MainActivity extends Activity {
         String sig = WallpaperCache.signature(this);
         if (sig.equals(wallSig)) return; // unchanged (the colours listener also fires for the lock screen)
         Bitmap fresh = WallpaperCache.refresh(this);
-        if (fresh == null) return; // lost access or became a live wallpaper: keep what is shown until restart
-        mainHandler.post(() -> {
-            if (wallView == null || isDestroyed()) return;
-            wallSig = sig;
+        mainHandler.post(() -> showWallpaper(sig, fresh));
+    }
+
+    /** Shows a freshly read wallpaper; if it could not be read, falls back to the system wallpaper. */
+    private void showWallpaper(String sig, Bitmap fresh) {
+        if (wallView == null || isDestroyed()) return;
+        wallSig = sig;
+        if (fresh != null) {
             wallBitmap = fresh;
             wallView.setImageBitmap(fresh);
-        });
+            return;
+        }
+        // lost access, or now a live wallpaper: never keep the old picture up, show the real one instead
+        wallBitmap = null;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+                | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+        getWindow().getAttributes().setBlurBehindRadius(dp(5));
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+        buildUi();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // the wallpaper may have changed while the app was in the background (some launchers' theme stores
-        // set it without the colours callback reaching a paused app): check when it comes back
-        if (wallView != null) executor.execute(this::refreshWallpaper);
+        // Changed while the app sat in the background (usually the colours listener has already swapped it):
+        // read it here, before the window is shown again, so the old wallpaper never appears. The check is a
+        // cheap binder call; only an actual change pays for the read.
+        if (wallView != null) {
+            String sig = WallpaperCache.signature(this);
+            if (!sig.equals(wallSig)) showWallpaper(sig, WallpaperCache.refresh(this));
+        }
     }
 
     private static int withAlpha(int color, float alpha) {
