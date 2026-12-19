@@ -33,9 +33,19 @@ final class WallpaperCache {
      * without decoding it.
      */
     static String signature(Context ctx) {
-        WallpaperColors c = WallpaperManager.getInstance(ctx).getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
-        if (c == null) return "none";
-        return argb(c.getPrimaryColor()) + "," + argb(c.getSecondaryColor()) + "," + argb(c.getTertiaryColor());
+        WallpaperManager wm = WallpaperManager.getInstance(ctx);
+        // the wallpaper id goes up on every set, so it also catches a re-crop of the same picture, which
+        // can keep the same colours; it may be refused without READ_WALLPAPER_INTERNAL
+        String id;
+        try {
+            id = String.valueOf(wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM));
+        } catch (SecurityException e) {
+            id = "-";
+        }
+        WallpaperColors c = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+        if (c == null) return id + ":none";
+        return id + ":" + argb(c.getPrimaryColor()) + "," + argb(c.getSecondaryColor()) + ","
+                + argb(c.getTertiaryColor());
     }
 
     private static String argb(Color c) {
