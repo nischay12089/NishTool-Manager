@@ -1472,7 +1472,7 @@ public final class MainActivity extends Activity {
         sw.setBackground(ripple());
         sw.setTrackDrawable(m3Track());
         sw.setThumbDrawable(m3Thumb());
-        sw.setSwitchMinWidth(dp(52)); // Switch subtracts the thumb inset from its width, so pin 52dp
+        sw.setSwitchMinWidth(dp(56)); // what Switch measures anyway: 2 x 24dp thumb + 4dp padding each side
         sw.setOnClickListener(v -> v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK));
         parent.addView(sw, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1485,7 +1485,7 @@ public final class MainActivity extends Activity {
                 { -android.R.attr.state_enabled }, { android.R.attr.state_checked }, {} };
         GradientDrawable t = new GradientDrawable();
         t.setCornerRadius(dp(16));
-        t.setSize(dp(52), dp(32));
+        t.setSize(dp(56), dp(32));
         t.setPadding(dp(4), dp(4), dp(4), dp(4)); // keeps the thumb 4dp inside the pill
         t.setColor(new ColorStateList(states, new int[] {
                 withAlpha(cPrimary, 0.38f), veil(0.04f), cPrimary, veil(0.08f) }));
@@ -1541,12 +1541,14 @@ public final class MainActivity extends Activity {
         c.setShape(GradientDrawable.OVAL);
         c.setColor(color);
         c.setSize(dp(sizeDp), dp(sizeDp));
-        // Every thumb state measures 32dp with the same 4dp optical inset: Switch shrinks the track by
-        // any thumb inset beyond the track's 4dp padding, so a smaller dot is padded inside instead.
-        int extra = dp((32 - sizeDp) / 2 - 4);
-        LayerDrawable padded = new LayerDrawable(new Drawable[] { c });
-        padded.setLayerInset(0, extra, extra, extra, extra);
-        return new InsetDrawable(padded, dp(4));
+        // Every thumb state is a 32dp box with 4dp of plain padding and the dot centred in it. Not an
+        // InsetDrawable: Switch subtracts its optical inset AND its padding from the thumb's travel,
+        // which stopped the "on" dot 8dp short of the track's end.
+        int inset = dp((32 - sizeDp) / 2);
+        LayerDrawable box = new LayerDrawable(new Drawable[] { c });
+        box.setLayerInset(0, inset, inset, inset, inset);
+        box.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return box;
     }
 
     private void setHeadline(int dotColor, String title) {
