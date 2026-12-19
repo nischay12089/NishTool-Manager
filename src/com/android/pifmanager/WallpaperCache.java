@@ -1,9 +1,11 @@
 package com.android.pifmanager;
 
+import android.app.WallpaperColors;
 import android.app.WallpaperManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import java.io.File;
@@ -21,10 +23,38 @@ final class WallpaperCache {
         return new File(ctx.getFilesDir(), "wallpaper.jpg");
     }
 
-    /** The cached copy, or null. Cheap enough for onCreate (a ~640px JPEG). */
+    private static File sigFile(Context ctx) {
+        return new File(ctx.getFilesDir(), "wallpaper.sig");
+    }
+
+    /**
+     * A cheap fingerprint of the current home wallpaper: its three main colours. Android hands these out
+     * without any permission and they change whenever the wallpaper does, so a changed wallpaper is caught
+     * without decoding it.
+     */
+    static String signature(Context ctx) {
+        WallpaperColors c = WallpaperManager.getInstance(ctx).getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+        if (c == null) return "none";
+        return argb(c.getPrimaryColor()) + "," + argb(c.getSecondaryColor()) + "," + argb(c.getTertiaryColor());
+    }
+
+    private static String argb(Color c) {
+        return c == null ? "-" : Integer.toHexString(c.toArgb());
+    }
+
+    /** The cached copy if it still matches the current wallpaper, else null. Cheap enough for onCreate. */
     static Bitmap cached(Context ctx) {
         File f = file(ctx);
-        return f.isFile() ? BitmapFactory.decodeFile(f.getPath()) : null;
+        if (!f.isFile() || !signature(ctx).equals(readSig(ctx))) return null;
+        return BitmapFactory.decodeFile(f.getPath());
+    }
+
+    private static String readSig(Context ctx) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(sigFile(ctx).toPath())).trim();
+        } catch (java.io.IOException e) {
+            return "";
+        }
     }
 
     /** Reads the live wallpaper and refreshes the cache. Slow (full-size decode): call off the UI thread. */
@@ -35,6 +65,7 @@ final class WallpaperCache {
                 file(ctx).delete();
                 return null;
             }
+            String sig = signature(ctx); // taken first: a change during the read just triggers another refresh
             Drawable d = wm.getDrawable(WallpaperManager.FLAG_SYSTEM);
             if (!(d instanceof BitmapDrawable)) return null;
             Bitmap full = ((BitmapDrawable) d).getBitmap();
@@ -47,6 +78,9 @@ final class WallpaperCache {
                 small.compress(Bitmap.CompressFormat.JPEG, 90, out);
             }
             if (!tmp.renameTo(file(ctx))) tmp.delete();
+            try (FileOutputStream out = new FileOutputStream(sigFile(ctx))) {
+                out.write(sig.getBytes());
+            }
             return small;
         } catch (SecurityException | OutOfMemoryError | java.io.IOException e) {
             return null; // no permission (or no memory): fall back to the system wallpaper

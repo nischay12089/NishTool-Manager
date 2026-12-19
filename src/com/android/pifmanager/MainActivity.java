@@ -234,6 +234,7 @@ public final class MainActivity extends Activity {
     private TouchSpotlight spotlight;
     private FrameLayout rootView;
     private Bitmap wallBitmap;
+    private volatile String wallSig;
     private ImageView wallView;
     private final WallpaperManager.OnColorsChangedListener wallListener = (colors, which) -> {
         if ((which & WallpaperManager.FLAG_SYSTEM) != 0) executor.execute(this::refreshWallpaper);
@@ -283,13 +284,15 @@ public final class MainActivity extends Activity {
         // The app draws the wallpaper itself when it can read it: then the window is solid and the wallpaper is
         // in its first frame on every launch path. The launcher owns the system wallpaper window (it blurs,
         // dims and zooms it for the drawer and its animations), which is what made it appear late.
+        // cached() is null when the wallpaper changed since it was cached: then read the new one before the
+        // first frame, so the old wallpaper is never shown
+        wallSig = WallpaperCache.signature(this);
         wallBitmap = WallpaperCache.cached(this);
-        if (wallBitmap == null) wallBitmap = WallpaperCache.refresh(this); // first run: read it once, here
+        if (wallBitmap == null) wallBitmap = WallpaperCache.refresh(this);
         if (wallBitmap != null) {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
                     | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
             getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(cBg));
-            executor.execute(this::refreshWallpaper); // pick up a wallpaper changed while the app was closed
             WallpaperManager.getInstance(this).addOnColorsChangedListener(wallListener, mainHandler);
         } else {
             // Fallback, the system wallpaper through a see-through window: the blur comes from the theme
@@ -1401,13 +1404,24 @@ public final class MainActivity extends Activity {
 
     /** Re-reads the wallpaper (off the UI thread) and swaps it in if the user changed it. */
     private void refreshWallpaper() {
+        String sig = WallpaperCache.signature(this);
+        if (sig.equals(wallSig)) return; // unchanged (the colours listener also fires for the lock screen)
         Bitmap fresh = WallpaperCache.refresh(this);
         if (fresh == null) return; // lost access or became a live wallpaper: keep what is shown until restart
         mainHandler.post(() -> {
             if (wallView == null || isDestroyed()) return;
+            wallSig = sig;
             wallBitmap = fresh;
             wallView.setImageBitmap(fresh);
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // the wallpaper may have changed while the app was in the background (some launchers' theme stores
+        // set it without the colours callback reaching a paused app): check when it comes back
+        if (wallView != null) executor.execute(this::refreshWallpaper);
     }
 
     private static int withAlpha(int color, float alpha) {
