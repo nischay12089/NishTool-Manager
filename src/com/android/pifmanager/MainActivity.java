@@ -277,6 +277,10 @@ public final class MainActivity extends Activity {
         // Recents would snapshot this see-through window on black and replay that black when reopening:
         // without a screenshot, reopening goes straight to the live window.
         setRecentsScreenshotEnabled(false);
+        // From the app drawer ColorOS shows a launch splash (OplusStartingSurface) and parks it behind this
+        // see-through window for ~2 s. Its background is transparent in the theme so it hides nothing; this
+        // drops it the moment the app is ready where the launcher lets the app take over the splash exit.
+        getSplashScreen().setOnExitAnimationListener(android.window.SplashScreenView::remove);
         // battery saver and some power modes turn blur off and on: follow it
         getWindowManager().addCrossWindowBlurEnabledListener(getMainExecutor(), on -> applyBackdrop());
         buildUi();

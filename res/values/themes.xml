@@ -13,6 +13,8 @@
         <item name="android:windowBlurBehindRadius">5dp</item>
         <!-- no splash icon floating over the launcher: the app appears directly -->
         <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <!-- the launch splash is see-through too: it lingers behind the window, so it must not paint black -->
+        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
         <item name="android:colorAccent">@color/accent</item>
         <item name="android:colorControlActivated">@color/accent</item>
         <item name="android:alertDialogTheme">@style/AppDialog</item>
