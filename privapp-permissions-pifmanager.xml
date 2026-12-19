@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- /system/etc/permissions/privapp-permissions-pifmanager.xml: the Thermal tab's game detection.
+<!-- /system/etc/permissions/privapp-permissions-pifmanager.xml: the Thermal tab's game detection and
+     reading the wallpaper the app draws behind its glass.
      PifManager must stay a /system priv-app: vendor priv-apps only get vendorPrivileged permissions. -->
 <permissions>
     <privapp-permissions package="com.android.pifmanager">
         <permission name="android.permission.PACKAGE_USAGE_STATS" />
+        <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
     </privapp-permissions>
 </permissions>

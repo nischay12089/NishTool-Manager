@@ -15,6 +15,9 @@
          privapp-permissions-pifmanager.xml (no user step). -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- the app draws the wallpaper itself (instant on every launch path); either one lets it read it -->
+    <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <!-- Not android:persistent: persistent apps can never be updated with adb install.
          BootReceiver starts GameService; sysconfig-pifmanager.xml (allow-in-power-save) keeps it running. -->

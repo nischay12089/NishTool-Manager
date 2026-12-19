@@ -2,6 +2,7 @@ package com.android.pifmanager;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.WallpaperManager;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -10,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -231,6 +233,11 @@ public final class MainActivity extends Activity {
     private boolean night;
     private TouchSpotlight spotlight;
     private FrameLayout rootView;
+    private Bitmap wallBitmap;
+    private ImageView wallView;
+    private final WallpaperManager.OnColorsChangedListener wallListener = (colors, which) -> {
+        if ((which & WallpaperManager.FLAG_SYSTEM) != 0) executor.execute(this::refreshWallpaper);
+    };
     private View selectedTile;
 
     private int currentTab = TAB_HOME;
@@ -273,10 +280,23 @@ public final class MainActivity extends Activity {
         startService(new Intent(this, GameService.class)); // in case it is not running since boot
         loadPalette();
         getWindow().setDecorFitsSystemWindows(false);
-        // the wallpaper blur comes from the theme (windowBlurBehind*), so it is there from the first frame.
-        // Recents would snapshot this see-through window on black and replay that black when reopening:
-        // without a screenshot, reopening goes straight to the live window.
-        setRecentsScreenshotEnabled(false);
+        // The app draws the wallpaper itself when it can read it: then the window is solid and the wallpaper is
+        // in its first frame on every launch path. The launcher owns the system wallpaper window (it blurs,
+        // dims and zooms it for the drawer and its animations), which is what made it appear late.
+        wallBitmap = WallpaperCache.cached(this);
+        if (wallBitmap == null) wallBitmap = WallpaperCache.refresh(this); // first run: read it once, here
+        if (wallBitmap != null) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER
+                    | WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(cBg));
+            executor.execute(this::refreshWallpaper); // pick up a wallpaper changed while the app was closed
+            WallpaperManager.getInstance(this).addOnColorsChangedListener(wallListener, mainHandler);
+        } else {
+            // Fallback, the system wallpaper through a see-through window: the blur comes from the theme
+            // (windowBlurBehind*). Recents would snapshot this window on black and replay that black when
+            // reopening: without a screenshot, reopening goes straight to the live window.
+            setRecentsScreenshotEnabled(false);
+        }
         // From the app drawer ColorOS shows a launch splash (OplusStartingSurface) and parks it behind this
         // see-through window for ~2 s. Its background is transparent in the theme so it hides nothing; this
         // drops it the moment the app is ready where the launcher lets the app take over the splash exit.
@@ -296,6 +316,20 @@ public final class MainActivity extends Activity {
         profileVisible.clear();
         final FrameLayout root = new FrameLayout(this);
         rootView = root;
+        if (wallBitmap != null) {
+            wallView = new ImageView(this);
+            wallView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            wallView.setImageBitmap(wallBitmap);
+            // the same light blur the window blur gave; the bitmap is half size, so half the radius
+            float r = dp(5) / 2.0f;
+            wallView.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(r, r,
+                    android.graphics.Shader.TileMode.CLAMP));
+            wallView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            root.addView(wallView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            wallView = null;
+        }
         applyBackdrop();
 
         // 0. Home
@@ -1354,8 +1388,26 @@ public final class MainActivity extends Activity {
     /** Root background: the glass scrim over the blurred wallpaper (thicker when blur is off). */
     private void applyBackdrop() {
         if (rootView == null) return;
+        if (wallView != null) { // own wallpaper: the glass tint sits on the wallpaper view, solid colour under it
+            getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(cBg));
+            rootView.setBackground(new android.graphics.drawable.ColorDrawable(cBg));
+            wallView.setForeground(new android.graphics.drawable.ColorDrawable(
+                    withAlpha(cBg, night ? 0.5f : 0.45f)));
+            return;
+        }
         float a = getWindowManager().isCrossWindowBlurEnabled() ? (night ? 0.5f : 0.45f) : 0.85f;
         rootView.setBackground(new android.graphics.drawable.ColorDrawable(withAlpha(cBg, a)));
+    }
+
+    /** Re-reads the wallpaper (off the UI thread) and swaps it in if the user changed it. */
+    private void refreshWallpaper() {
+        Bitmap fresh = WallpaperCache.refresh(this);
+        if (fresh == null) return; // lost access or became a live wallpaper: keep what is shown until restart
+        mainHandler.post(() -> {
+            if (wallView == null || isDestroyed()) return;
+            wallBitmap = fresh;
+            wallView.setImageBitmap(fresh);
+        });
     }
 
     private static int withAlpha(int color, float alpha) {
@@ -3702,6 +3754,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        WallpaperManager.getInstance(this).removeOnColorsChangedListener(wallListener);
         executor.shutdownNow();
     }
 }
