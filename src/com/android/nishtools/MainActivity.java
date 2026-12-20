@@ -1636,7 +1636,7 @@ public final class MainActivity extends Activity {
         seenRev = rev;
         if (thermalTiles != null) {
             renderProfileTiles();
-            refreshThermalStatus();
+            refreshThermalStatusSoon(); // the daemon may not have switched yet: read the live sconfig again
         }
         if (chargingCard != null) renderChargingCard();
     }
