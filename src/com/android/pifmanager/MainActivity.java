@@ -543,6 +543,9 @@ public final class MainActivity extends Activity {
     private TextView cpuSub, gpuSub, dashTemp, dashHz, batNow, batTemp, batLevel, batState;
     private TextView[] batValues;
     private TextView batStateLabel;
+    // detail views live outside the pages and are lent to a sheet while it is open, so the graphs keep
+    // their history and the table keeps updating whether or not the sheet is showing
+    private LinearLayout historyDetail, batteryDetail;
     private RingView cpuRing, gpuRing;
     private SparkView cpuSpark, gpuSpark;
     private final TextView[] coreFreq = new TextView[SysStats.CORES];
@@ -551,7 +554,14 @@ public final class MainActivity extends Activity {
     private final Runnable monitorTick = new Runnable() {
         @Override
         public void run() {
-            if (currentTab == TAB_MONITOR) updateMonitor(); else updateBattery();
+            if (monitorTicks % 10 == 0) BatteryTracker.get(MainActivity.this).sample(); // totals move on samples
+            if (currentTab == TAB_MONITOR) {
+                updateMonitor();
+                updateBatteryTable();
+            } else {
+                updateBattery();
+            }
+            monitorTicks++;
             mainHandler.postDelayed(this, 1000L);
         }
     };
@@ -695,12 +705,42 @@ public final class MainActivity extends Activity {
             row.addView(cell, clp);
         }
 
-        section(page, "Last minute");
-        LinearLayout hist = statCard(page);
-        cpuSub = historyHeader(hist, "CPU", false);
-        cpuSpark = spark(hist);
-        gpuSub = historyHeader(hist, "GPU", true);
-        gpuSpark = spark(hist);
+        historyDetail = detailBody();
+        cpuSub = historyHeader(historyDetail, "CPU", false);
+        cpuSpark = spark(historyDetail);
+        gpuSub = historyHeader(historyDetail, "GPU", true);
+        gpuSpark = spark(historyDetail);
+
+        section(page, "Details");
+        LinearLayout more = card(page);
+        row(more, R.drawable.ic_gauge, "Last minute", "CPU and GPU load graphs", cOnSurface,
+                v -> showDetail("Last minute", historyDetail));
+        row(more, R.drawable.ic_battery, "Since unplugged", "Drain, screen time and deep sleep", cOnSurface,
+                v -> showDetail("Since unplugged", batteryDetail));
+    }
+
+    private LinearLayout detailBody() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(4), dp(20), dp(8));
+        return body;
+    }
+
+    /** Opens a sheet around a detail view; the view is handed back (detached) when the sheet closes. */
+    private void showDetail(String title, LinearLayout body) {
+        if (body.getParent() != null) ((ViewGroup) body.getParent()).removeView(body);
+        final Dialog[] dlg = new Dialog[1];
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sheetTitle(title));
+        wrap.addView(body);
+        LinearLayout footer = new LinearLayout(this);
+        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        footer.setPadding(dp(20), dp(12), dp(20), dp(16));
+        footer.addView(button("Close", BTN_TONAL, cOnSurface, v -> dlg[0].dismiss()));
+        wrap.addView(footer);
+        dlg[0] = sheet(wrap);
+        dlg[0].setOnDismissListener(d -> wrap.removeView(body));
     }
 
     /** "CPU ............ Peak 3.01 GHz" above a graph; returns the right-hand detail text. */
@@ -732,8 +772,7 @@ public final class MainActivity extends Activity {
         batState = dashStat(row, "On battery", 32);
         batStateLabel = (TextView) ((ViewGroup) batState.getParent()).getChildAt(1);
 
-        section(page, "Since unplugged");
-        LinearLayout table = statCard(page);
+        LinearLayout table = batteryDetail = detailBody();
         String[][] rows = BatteryTracker.get(this).rows();
         batValues = new TextView[rows.length];
         for (int k = 0; k < rows.length; k++) {
@@ -786,12 +825,10 @@ public final class MainActivity extends Activity {
             gpuSub.setText(sub);
             gpuSpark.push(busy);
         }
-        monitorTicks++;
     }
 
     private void updateBattery() {
         BatteryTracker bt = BatteryTracker.get(this);
-        if (monitorTicks % 10 == 0) bt.sample(); // the totals only move on samples; the live draw is read every tick
         batNow.setText(bt.nowMa());
         batTemp.setText(bt.tempText() + "C");
         int lvl = bt.level();
@@ -799,9 +836,11 @@ public final class MainActivity extends Activity {
         boolean charging = bt.isCharging();
         batState.setText(charging ? "Charging" : bt.sinceText());
         batStateLabel.setText(charging ? "Status" : "On battery");
-        String[][] rows = bt.rows();
+    }
+
+    private void updateBatteryTable() {
+        String[][] rows = BatteryTracker.get(this).rows();
         for (int k = 0; k < rows.length && k < batValues.length; k++) batValues[k].setText(rows[k][1]);
-        monitorTicks++;
     }
 
     private static String freq(long kHz) {
