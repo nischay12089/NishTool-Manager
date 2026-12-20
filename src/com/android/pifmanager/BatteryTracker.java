@@ -133,6 +133,28 @@ final class BatteryTracker {
         };
     }
 
+    /** The same totals as label/value pairs, for the Battery tab's table. */
+    synchronized String[][] rows() {
+        float onPct = pct(onUah, onLvl), offPct = pct(offUah, offLvl);
+        long off = Math.max(1, deepMs + awakeMs);
+        return new String[][] {
+                { "Active drain", String.format(Locale.US, "%.1f%%/h", rate(onPct, onMs)) },
+                { "Idle drain", String.format(Locale.US, "%.1f%%/h", rate(offPct, offMs)) },
+                { "Screen on", String.format(Locale.US, "%s · %.1f%% · %d mAh", dur(onMs), onPct, onUah / 1000) },
+                { "Screen off", String.format(Locale.US, "%s · %.1f%% · %d mAh", dur(offMs), offPct, offUah / 1000) },
+                { "Deep sleep", String.format(Locale.US, "%s · %.1f%%", durS(deepMs), 100f * deepMs / off) },
+                { "Awake", String.format(Locale.US, "%s · %.1f%%", durS(awakeMs), 100f * awakeMs / off) },
+        };
+    }
+
+    int level() {
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+    }
+
+    synchronized boolean isCharging() {
+        return charging;
+    }
+
     /** Posts or refreshes the silent notification. Needs POST_NOTIFICATIONS; quietly does nothing without it. */
     void publish() {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);

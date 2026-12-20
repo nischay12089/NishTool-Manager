@@ -540,7 +540,10 @@ public final class MainActivity extends Activity {
     private final SysStats sysStats = new SysStats();
     private boolean resumed;
     private int monitorTicks;
-    private TextView cpuBig, cpuSub, gpuBig, gpuSub, batBig, batSub, batLines;
+    private TextView cpuSub, gpuSub, dashTemp, dashHz, batNow, batTemp, batLevel, batState;
+    private TextView[] batValues;
+    private TextView batStateLabel;
+    private RingView cpuRing, gpuRing;
     private SparkView cpuSpark, gpuSpark;
     private final TextView[] coreFreq = new TextView[SysStats.CORES];
     private final View[] coreBar = new View[SysStats.CORES];
@@ -595,12 +598,67 @@ public final class MainActivity extends Activity {
         return v;
     }
 
+    // Dashboard columns share one shape: a 64dp top area (ring, or the value centred in the same height),
+    // then the label on a common baseline, so values and labels line up across all four.
+    private static final int DASH_TOP = 64;
+    private static final float DASH_VALUE_SP = 17.0f;
+
+    private LinearLayout dashColumn(LinearLayout row, View top, String label) {
+        return dashColumn(row, top, label, DASH_TOP);
+    }
+
+    private LinearLayout dashColumn(LinearLayout row, View top, String label, int topDp) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.addView(top, new LinearLayout.LayoutParams(dp(topDp), dp(topDp)));
+        TextView t = text(label, 12.0f, cOnSurfaceVar, true);
+        t.setGravity(Gravity.CENTER_HORIZONTAL);
+        t.setSingleLine(true);
+        t.setPadding(0, dp(10), 0, 0);
+        col.addView(t);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        return col;
+    }
+
+    private TextView dashStat(LinearLayout row, String label) {
+        return dashStat(row, label, DASH_TOP);
+    }
+
+    private TextView dashStat(LinearLayout row, String label, int topDp) {
+        TextView v = text("–", DASH_VALUE_SP, cOnSurface, false);
+        bold(v);
+        v.setGravity(Gravity.CENTER);
+        v.setSingleLine(true);
+        LinearLayout col = dashColumn(row, v, label, topDp);
+        col.getChildAt(0).getLayoutParams().width = ViewGroup.LayoutParams.MATCH_PARENT; // the value may be wider than 64dp
+        v.setAutoSizeTextTypeUniformWithConfiguration(11, (int) DASH_VALUE_SP, 1,
+                android.util.TypedValue.COMPLEX_UNIT_SP); // long values ("Charging") shrink to their column
+        return v;
+    }
+
+    private RingView dashRing(LinearLayout row, String label) {
+        float valuePx = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+                DASH_VALUE_SP, getResources().getDisplayMetrics());
+        RingView r = new RingView(this, label, cOnSurface, veil(0.12f), dp(5), valuePx);
+        dashColumn(row, r, label);
+        return r;
+    }
+
     private void buildMonitorPage(LinearLayout page) {
-        LinearLayout cpu = statCard(page);
-        TextView[] h = statHeader(cpu, "CPU");
-        cpuBig = h[0];
-        cpuSub = h[1];
-        cpuSpark = spark(cpu);
+        // one dashboard card: CPU and GPU rings, battery temperature, display refresh rate
+        LinearLayout dash = statCard(page);
+        dash.setPadding(dp(8), dp(18), dp(8), dp(20)); // four columns need the width; the title keeps the 20dp inset
+        TextView title = text("Dashboard", 17.0f, cOnSurface, true);
+        title.setPadding(dp(12), 0, 0, dp(18));
+        dash.addView(title);
+        LinearLayout dashRow = new LinearLayout(this);
+        dashRow.setGravity(Gravity.TOP);
+        dash.addView(dashRow);
+        cpuRing = dashRing(dashRow, "CPU load");
+        gpuRing = dashRing(dashRow, "GPU load");
+        dashTemp = dashStat(dashRow, "Battery");
+        dashHz = dashStat(dashRow, "Refresh");
 
         section(page, "Cores");
         LinearLayout cores = statCard(page);
@@ -637,25 +695,60 @@ public final class MainActivity extends Activity {
             row.addView(cell, clp);
         }
 
-        section(page, "GPU");
-        LinearLayout gpu = statCard(page);
-        h = statHeader(gpu, "Adreno");
-        gpuBig = h[0];
-        gpuSub = h[1];
-        gpuSpark = spark(gpu);
+        section(page, "Last minute");
+        LinearLayout hist = statCard(page);
+        cpuSub = historyHeader(hist, "CPU", false);
+        cpuSpark = spark(hist);
+        gpuSub = historyHeader(hist, "GPU", true);
+        gpuSpark = spark(hist);
+    }
+
+    /** "CPU ............ Peak 3.01 GHz" above a graph; returns the right-hand detail text. */
+    private TextView historyHeader(LinearLayout card, String label, boolean gap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.BOTTOM);
+        row.addView(text(label, 13.0f, cOnSurfaceVar, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        TextView sub = text("", 13.0f, cOnSurfaceVar, false);
+        row.addView(sub);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (gap) lp.topMargin = dp(20);
+        card.addView(row, lp);
+        return sub;
     }
 
     private void buildBatteryPage(LinearLayout page) {
         LinearLayout now = statCard(page);
-        TextView[] h = statHeader(now, "Current draw");
-        batBig = h[0];
-        batSub = h[1];
+        now.setPadding(dp(8), dp(18), dp(8), dp(20));
+        TextView title = text("Right now", 17.0f, cOnSurface, true);
+        title.setPadding(dp(12), 0, 0, dp(14));
+        now.addView(title);
+        LinearLayout row = new LinearLayout(this);
+        now.addView(row);
+        batNow = dashStat(row, "Current", 32);
+        batTemp = dashStat(row, "Temp", 32);
+        batLevel = dashStat(row, "Level", 32);
+        batState = dashStat(row, "On battery", 32);
+        batStateLabel = (TextView) ((ViewGroup) batState.getParent()).getChildAt(1);
 
         section(page, "Since unplugged");
-        LinearLayout stats = statCard(page);
-        batLines = text("", 15.0f, cOnSurface, false);
-        batLines.setLineSpacing(dp(6), 1.0f);
-        stats.addView(batLines);
+        LinearLayout table = statCard(page);
+        String[][] rows = BatteryTracker.get(this).rows();
+        batValues = new TextView[rows.length];
+        for (int k = 0; k < rows.length; k++) {
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(text(rows[k][0], 15.0f, cOnSurfaceVar, false),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            batValues[k] = text(rows[k][1], 15.0f, cOnSurface, true);
+            batValues[k].setGravity(Gravity.END);
+            r.addView(batValues[k]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (k > 0) lp.topMargin = dp(k == 2 || k == 4 ? 22 : 12); // drain · screen · sleep groups
+            table.addView(r, lp);
+        }
     }
 
     private void updateMonitor() {
@@ -669,19 +762,24 @@ public final class MainActivity extends Activity {
             coreBar[i].animate().scaleX(l).setDuration(400L).setInterpolator(EASE).start();
         }
         if (load == null) {
-            cpuBig.setText("n/a");
+            cpuRing.set(-1);
             cpuSub.setText("Needs the module's SELinux rules");
         } else {
-            cpuBig.setText(Math.round(load[0]) + "%");
             cpuSub.setText(peak > 0 ? "Peak " + freq(peak) : "");
-            if (monitorTicks > 0) cpuSpark.push(load[0]); // the first read has no previous sample to diff
+            if (monitorTicks > 0) { // the first read has no previous sample to diff
+                cpuRing.set(load[0]);
+                cpuSpark.push(load[0]);
+            }
         }
+        dashTemp.setText(BatteryTracker.get(this).tempText() + "C");
+        android.view.Display d = getDisplay();
+        dashHz.setText(d != null ? Math.round(d.getRefreshRate()) + " Hz" : "–");
         long busy = SysStats.gpuBusy();
         if (busy < 0) {
-            gpuBig.setText("n/a");
+            gpuRing.set(-1);
             gpuSub.setText("Needs the module's SELinux rules");
         } else {
-            gpuBig.setText(busy + "%");
+            gpuRing.set(busy);
             long clk = SysStats.gpuClkHz(), max = SysStats.gpuMaxHz(), t = SysStats.gpuTempMilliC();
             String sub = clk > 0 ? (clk / 1_000_000) + (max > 0 ? " / " + (max / 1_000_000) : "") + " MHz" : "";
             if (t > 0) sub += String.format(Locale.US, " · %.1f°", t / 1000f);
@@ -694,9 +792,15 @@ public final class MainActivity extends Activity {
     private void updateBattery() {
         BatteryTracker bt = BatteryTracker.get(this);
         if (monitorTicks % 10 == 0) bt.sample(); // the totals only move on samples; the live draw is read every tick
-        batBig.setText(bt.nowMa());
-        batSub.setText(bt.tempText() + " · " + bt.sinceText());
-        batLines.setText(TextUtils.join("\n", bt.lines()));
+        batNow.setText(bt.nowMa());
+        batTemp.setText(bt.tempText() + "C");
+        int lvl = bt.level();
+        batLevel.setText(lvl >= 0 ? lvl + "%" : "–");
+        boolean charging = bt.isCharging();
+        batState.setText(charging ? "Charging" : bt.sinceText());
+        batStateLabel.setText(charging ? "Status" : "On battery");
+        String[][] rows = bt.rows();
+        for (int k = 0; k < rows.length && k < batValues.length; k++) batValues[k].setText(rows[k][1]);
         monitorTicks++;
     }
 
