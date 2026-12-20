@@ -1,8 +1,10 @@
-# Builds the NishTools KernelSU/Magisk module zip.
-# usage: python -I make_module_zip.py <out.zip> <framework-patch dir> <Nish-thermalizer dir>
+# Builds the NishTools KernelSU/Magisk module zip, or with --manual the same files at their real
+# /system and /vendor paths plus one CIL, for copying into a ROM by hand.
+# usage: python -I make_module_zip.py <out.zip> <framework-patch dir> <Nish-thermalizer dir> [--manual]
 import sys, zipfile, datetime
 
 out, fw, nt = sys.argv[1], sys.argv[2], sys.argv[3]
+manual = "--manual" in sys.argv[4:]
 VERSION, CODE = "v1.9", 10
 files = {
     "system/priv-app/NishTools/NishTools.apk": fw + "/app/out/system/priv-app/NishTools/NishTools.apk",
@@ -85,6 +87,55 @@ Not part of this zip: the rc spoof and locked-bootloader spoof (pif_init_props.r
 Hide Apps and device profiles are gone.
 """,
 }
+# What sepolicy.rule grants NishTools itself, in vendor CIL names (priv_app_202404 = priv_app + priv_app_36).
+APP_CIL = """
+; NishTools' USB debugging switch sets persist.sys.nischaydebug (system_prop), which pif_init_props.rc acts on.
+; This lets every privileged app set system_prop properties, not only NishTools.
+(allow priv_app_202404 property_socket_202404 (sock_file (write)))
+(allow priv_app_202404 init_202404 (unix_stream_socket (connectto)))
+(allow priv_app_202404 system_prop_202404 (property_service (set)))
+"""
+if manual:
+    cil = open(files.pop("vendor_sepolicy/thermal_clients_sepolicy.cil"), encoding="utf-8").read() + APP_CIL
+    files["vendor/bin/hw/android.hardware.thermal-service.qti"] = files.pop("thermal_daemon/android.hardware.thermal-service.qti")
+    texts = {
+        "nishtools_sepolicy.cil": cil,
+        "INSTALL.txt": f"""NishTools {VERSION}, manual install (no KernelSU module)
+=================================================
+
+Copy each file to the same path on the phone's partitions (edit the images, or remount
+read-write in recovery). Owner, mode and SELinux label:
+
+  /system/priv-app/NishTools/                              dir  0755 root:root  u:object_r:system_file:s0
+  /system/priv-app/NishTools/NishTools.apk                      0644 root:root  u:object_r:system_file:s0
+  /system/etc/permissions/privapp-permissions-nishtools.xml     0644 root:root  u:object_r:system_file:s0
+  /system/etc/sysconfig/sysconfig-nishtools.xml                 0644 root:root  u:object_r:system_file:s0
+  /vendor/bin/hw/android.hardware.thermal-service.qti           0755 root:shell u:object_r:mi_thermald_exec:s0
+      (replaces the existing daemon; it reads /data/user_de/0/com.android.nishtools/files/scene.json)
+
+Remove the old app: /system/priv-app/PifManager and /system/etc/sysconfig/sysconfig-pifmanager.xml
+(and /system/etc/permissions/privapp-permissions-pifmanager.xml if it exists).
+
+SELinux: append nishtools_sepolicy.cil to the end of /vendor/etc/selinux/vendor_sepolicy.cil.
+It is the thermal daemon's rules (vendor clients, reading NishTools' scene.json) plus NishTools'
+own: touch HAL, CPU/GPU reads for the Monitor tab, and the USB debugging switch. Re-adding a rule
+that is already there is harmless. Keep a backup: a typo in vendor_sepolicy.cil stops the boot.
+  /odm/etc/selinux/precompiled_sepolicy (+ its three .sha256 files) is a ready-made policy. While its
+  hashes match your /system, init loads it and never reads vendor_sepolicy.cil, so the new rules
+  would be ignored. Delete those four files and init compiles the policy at boot.
+
+Then reboot, and remove the test copy that may still sit in /data:
+  adb uninstall com.android.pifmanager
+
+Check: adb shell dumpsys android.hardware.thermal.IThermal/default | grep -E "sconfig|Charge"
+shows the profile and charging state that the app and the Control Center tiles set.
+
+Not in this zip: the rc spoof and locked-bootloader spoof (pif_init_props.rc / .sh) stay on /system
+as they are. With stock framework.jar and services.jar, Play Integrity spoofing, Hide Apps and device
+profiles are gone.
+""",
+    }
+
 now = datetime.datetime.now().timetuple()[:6]
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     items = [(n, t.encode()) for n, t in texts.items()] + [(n, open(p, "rb").read()) for n, p in files.items()]
