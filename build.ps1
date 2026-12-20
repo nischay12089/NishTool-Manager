@@ -1,6 +1,6 @@
-# Builds only PifManager.apk (aapt2, javac, d8, apksigner; no gradle).
+# Builds only NishTools.apk (package com.android.nishtools) (aapt2, javac, d8, apksigner; no gradle).
 # The full ROM payload (framework/services hooks, sepolicy) is still built by ..\scripts\build_all.ps1.
-# Output: out\system\priv-app\PifManager\PifManager.apk + out\system\etc\permissions\privapp-permissions-pifmanager.xml
+# Output: out\system\priv-app\NishTools\NishTools.apk + the privapp and sysconfig XMLs
 $ErrorActionPreference = "Stop"
 
 $App = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -15,12 +15,12 @@ $Aapt2 = Join-Path $BuildTools "aapt2.exe"
 
 if (Test-Path $Build) { Remove-Item -Recurse -Force $Build }
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
-New-Item -ItemType Directory -Force "$Build\dex", "$Out\system\priv-app\PifManager", "$Out\system\etc\permissions" | Out-Null
+New-Item -ItemType Directory -Force "$Build\dex", "$Out\system\priv-app\NishTools", "$Out\system\etc\permissions" | Out-Null
 
 & $Aapt2 compile --dir "$App\res" -o "$Build\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 & $Aapt2 link -I $AndroidJar --manifest "$App\AndroidManifest.xml" -A "$App\assets" `
-    --java "$Build\gen" -o "$Build\unaligned.apk" "$Build\res.zip"
+    --rename-manifest-package com.android.nishtools --java "$Build\gen" -o "$Build\unaligned.apk" "$Build\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 $src = @(Get-ChildItem "$Build\gen", "$App\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName })
@@ -38,12 +38,12 @@ if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 # The signing cert is pinned in system_server's hooks: always sign with the existing key, never a new one.
 $Keystore = Join-Path $App "pifmanager.jks"
 if (-not (Test-Path $Keystore)) { throw "pifmanager.jks missing (kept out of git); copy it into $App" }
-$Apk = "$Out\system\priv-app\PifManager\PifManager.apk"
+$Apk = "$Out\system\priv-app\NishTools\NishTools.apk"
 & "$Jbr\java.exe" -jar "$BuildTools\lib\apksigner.jar" sign --v4-signing-enabled false --ks $Keystore `
     --ks-pass pass:android --key-pass pass:android --out $Apk "$Build\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "apksigner failed" }
 
-Copy-Item "$App\privapp-permissions-pifmanager.xml" "$Out\system\etc\permissions\"
+Copy-Item "$App\privapp-permissions-nishtools.xml" "$Out\system\etc\permissions\"
 New-Item -ItemType Directory -Force "$Out\system\etc\sysconfig" | Out-Null
-Copy-Item "$App\sysconfig-pifmanager.xml" "$Out\system\etc\sysconfig\"
+Copy-Item "$App\sysconfig-nishtools.xml" "$Out\system\etc\sysconfig\"
 Write-Host "Built $Apk"

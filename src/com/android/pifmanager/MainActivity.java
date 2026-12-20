@@ -318,7 +318,6 @@ public final class MainActivity extends Activity {
         LinearLayout thermalPage = page(root, "Thermal", null);
         LinearLayout sysToggles = card(thermalPage);
         Switch usbDebugSw = toggle(sysToggles, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
-        usbDebugSw.setEnabled(false); // until refreshStatus() has the stored pif.prop to edit
         switches.put(USB_DEBUG_TOGGLE[0], usbDebugSw);
         usbDebugSw.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingSwitches) {
@@ -1574,7 +1573,7 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshAll() {
-        refreshStatus();
+        syncSwitchesFromProp(""); // only USB debugging is left: it reads the live prop
     }
 
     private void refreshStatus() {
@@ -1589,8 +1588,6 @@ public final class MainActivity extends Activity {
     private void bindStatusUi(PifServiceClient.Status st, String fallbackProp,
             PifServiceClient.OpResult hmaRes) {
         currentPropText = (st.ok && !st.propText.isEmpty()) ? st.propText : fallbackProp;
-        Switch usb = switches.get(KEY_USB_DEBUG);
-        if (usb != null) usb.setEnabled(true);
         syncSwitchesFromProp(currentPropText);
     }
 
@@ -1645,57 +1642,37 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // Stock services.jar has no PIF service: set the init prop directly. pif_init_props.rc reacts to it
+    // (adbd, usb config, debuggable masks) and keeps it across reboots. Needs the module's
+    // "priv_app system_prop property_service set" rule.
     private void saveUsbDebugToggle(final Switch sw, final boolean checked) {
         final String targetVal = checked ? "1" : "0";
-        final String snapshot = currentPropText;
         sw.setEnabled(false);
         work(() -> {
-            String base = snapshot;
-            if (TextUtils.isEmpty(base)) {
-                PifServiceClient.Status st = PifServiceClient.getStatus();
-                if (st.ok && !TextUtils.isEmpty(st.propText)) {
-                    base = st.propText;
-                } else {
-                    base = loadBundledPifProp();
-                }
+            String err = null;
+            try {
+                Process pr = new ProcessBuilder("/system/bin/setprop", KEY_USB_DEBUG, targetVal)
+                        .redirectErrorStream(true).start();
+                String out = new String(pr.getInputStream().readAllBytes()).trim();
+                if (pr.waitFor() != 0) err = out.isEmpty() ? "setprop failed" : out;
+            } catch (Exception e) {
+                err = e.getMessage();
             }
-            Map<String, String> props = parsePropLines(base);
-            props.remove("ro.nischay.usbdebug");
-            props.put(KEY_USB_DEBUG, targetVal);
-            final String updated = serializePropMap(props);
-            final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(updated);
-            boolean liveConfirmed = false;
-            if (res.ok) {
-                if (res.message != null && res.message.contains("usbdebug=" + targetVal)) {
-                    liveConfirmed = true;
-                } else {
-                    try {
-                        Thread.sleep(350L);
-                    } catch (InterruptedException ignored) {
-                    }
-                    String liveVal = getSystemProp(KEY_USB_DEBUG, "");
-                    liveConfirmed = targetVal.equals(liveVal);
-                }
-            }
-            final boolean appliedLive = liveConfirmed;
+            final boolean ok = err == null && targetVal.equals(getSystemProp(KEY_USB_DEBUG, ""));
+            final String msg = err;
             mainHandler.post(() -> {
                 sw.setEnabled(true);
-                if (res.ok) {
-                    currentPropText = updated;
-                    if (appliedLive) {
-                        toast("USB debugging " + (checked ? "enabled" : "disabled") + " live");
-                    } else {
-                        toast(KEY_USB_DEBUG + "=" + targetVal + " saved (flash updated system to apply live)");
-                    }
-                } else {
-                    syncingSwitches = true;
-                    try {
-                        sw.setChecked(!checked);
-                    } finally {
-                        syncingSwitches = false;
-                    }
-                    toast(res.message != null ? res.message : "Failed to save " + KEY_USB_DEBUG);
+                if (ok) {
+                    toast("USB debugging " + (checked ? "enabled" : "disabled"));
+                    return;
                 }
+                syncingSwitches = true;
+                try {
+                    sw.setChecked(!checked);
+                } finally {
+                    syncingSwitches = false;
+                }
+                toast("Couldn't change USB debugging" + (msg != null ? ": " + msg : " (flash the module's SELinux rule)"));
             });
         });
     }

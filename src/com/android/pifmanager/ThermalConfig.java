@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * App state (config.json) and the scene.json it generates for the thermal daemon. Both live in
- * device-protected files/, i.e. /data/user_de/0/com.android.pifmanager/files/, which the daemon
+ * device-protected files/, i.e. /data/user_de/0/com.android.nishtools/files/, which the daemon
  * (mi_thermald: root, mlstrustedsubject, may read privapp_data_file) reads directly. Shared by the
  * activity and the service in one process, so every method is synchronized.
  */
