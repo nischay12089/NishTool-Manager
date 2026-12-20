@@ -1,6 +1,9 @@
 package com.android.pifmanager;
 
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.content.Intent;
@@ -23,6 +26,7 @@ import org.json.JSONObject;
 public final class GameService extends Service {
     private static final String TAG = "NishGame";
     private static final long POLL_MS = 2000;
+    private static final long BATTERY_MS = 15_000; // notification refresh while the screen is on
 
     private HandlerThread thread;
     private Handler handler;
@@ -30,6 +34,33 @@ public final class GameService extends Service {
     private String lastForeground;
     private String active;
     private int appliedRev = -1;
+
+    private BatteryTracker battery;
+    private boolean screenOn = true;
+
+    private final Runnable batteryTick = new Runnable() {
+        @Override
+        public void run() {
+            battery.sample();
+            battery.publish();
+            if (screenOn) handler.postDelayed(this, BATTERY_MS);
+        }
+    };
+
+    private final BroadcastReceiver events = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            String a = i.getAction();
+            if (Intent.ACTION_SCREEN_ON.equals(a) || Intent.ACTION_SCREEN_OFF.equals(a)) {
+                screenOn = Intent.ACTION_SCREEN_ON.equals(a);
+                battery.onScreen(screenOn);
+            } else {
+                battery.onPower(Intent.ACTION_POWER_CONNECTED.equals(a));
+            }
+            handler.removeCallbacks(batteryTick);
+            handler.post(batteryTick); // publishes now; keeps ticking only while the screen is on
+        }
+    };
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -47,6 +78,13 @@ public final class GameService extends Service {
         thread.start();
         handler = new Handler(thread.getLooper());
         handler.post(poll);
+        battery = BatteryTracker.get(this);
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_POWER_CONNECTED);
+        f.addAction(Intent.ACTION_POWER_DISCONNECTED);
+        registerReceiver(events, f, null, handler, Context.RECEIVER_NOT_EXPORTED);
+        handler.post(batteryTick);
         Log.i(TAG, "started");
     }
 
@@ -58,6 +96,8 @@ public final class GameService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(poll);
+        handler.removeCallbacks(batteryTick);
+        unregisterReceiver(events);
         handler.post(() -> { if (active != null) leave(); });
         thread.quitSafely();
         super.onDestroy();

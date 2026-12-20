@@ -81,6 +81,7 @@ import android.widget.CompoundButton;
 import java.nio.file.Files;
 import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -98,8 +99,11 @@ public final class MainActivity extends Activity {
     private static final int REQ_PICK_PIF_PROP = 1002;
     private static final int REQ_EXPORT_KEYBOX = 1003;
 
-    private static final String[] TAB_LABELS = { "Thermal", "Touch", "About" };
-    private static final int[] TAB_ICONS = { R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
+    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "About" };
+    private static final int[] TAB_ICONS = {
+            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
+    private static final int TAB_MONITOR = 0;
+    private static final int TAB_BATTERY = 1;
 
     private static final String[][] INTEGRITY_TOGGLES = {
             { "spoofBuild", "Build fingerprint", "Report the Pixel build to Play Services" },
@@ -260,6 +264,9 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         startService(new Intent(this, GameService.class)); // in case it is not running since boot
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 1); // battery notification
+        }
         loadPalette();
         getWindow().setDecorFitsSystemWindows(false);
         // The app draws the wallpaper itself when it can read it: then the window is solid and the wallpaper is
@@ -314,7 +321,11 @@ public final class MainActivity extends Activity {
         }
         applyBackdrop();
 
-        // 0. Thermal, with the one system switch kept from the old Features page
+        // 0. Monitor (live CPU and GPU) and 1. Battery (drain since unplug): each its own tab
+        buildMonitorPage(page(root, "Monitor", null));
+        buildBatteryPage(page(root, "Battery", null));
+
+        // 2. Thermal, with the one system switch kept from the old Features page
         LinearLayout thermalPage = page(root, "Thermal", null);
         LinearLayout sysToggles = card(thermalPage);
         Switch usbDebugSw = toggle(sysToggles, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
@@ -361,7 +372,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // bar = screen minus its 12dp side margins and the row padding, shared by the tabs
-        tabW = Math.max(80, (getResources().getConfiguration().screenWidthDp - 24 - 2 * NAV_PAD) / TAB_LABELS.length);
+        tabW = Math.max(64, (getResources().getConfiguration().screenWidthDp - 24 - 2 * NAV_PAD) / TAB_LABELS.length);
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int tabIdx = i;
             LinearLayout tabItem = new LinearLayout(this);
@@ -516,6 +527,7 @@ public final class MainActivity extends Activity {
             tabLabels[i].setTextColor(active ? cOnSurface : cOnSurfaceVar);
             ((View) tabIcons[i].getParent()).setSelected(active);
         }
+        startMonitor();
     }
 
     // -------------------------------------------------------------------------
@@ -523,6 +535,174 @@ public final class MainActivity extends Activity {
     // Nish-thermalizer daemon). Game touch tab: Xiaomi touchfeature per app (GameService).
     // Both edit their own keys of the same ThermalConfig entry (updateApp).
     // -------------------------------------------------------------------------
+
+    // ---- Monitor and Battery tabs: refreshed once a second, only while one of them is on screen ----
+    private final SysStats sysStats = new SysStats();
+    private boolean resumed;
+    private int monitorTicks;
+    private TextView cpuBig, cpuSub, gpuBig, gpuSub, batBig, batSub, batLines;
+    private SparkView cpuSpark, gpuSpark;
+    private final TextView[] coreFreq = new TextView[SysStats.CORES];
+    private final View[] coreBar = new View[SysStats.CORES];
+
+    private final Runnable monitorTick = new Runnable() {
+        @Override
+        public void run() {
+            if (currentTab == TAB_MONITOR) updateMonitor(); else updateBattery();
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
+
+    private void startMonitor() {
+        mainHandler.removeCallbacks(monitorTick);
+        if (resumed && (currentTab == TAB_MONITOR || currentTab == TAB_BATTERY)) {
+            monitorTicks = 0;
+            mainHandler.post(monitorTick);
+        }
+    }
+
+    /** Card header: small label, big value on the left; a detail line bottom-right. Returns {big, sub}. */
+    private TextView[] statHeader(LinearLayout card, String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.BOTTOM);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(text(label, 13.0f, cOnSurfaceVar, true));
+        TextView big = text("–", 34.0f, cOnSurface, false);
+        bold(big);
+        col.addView(big);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        TextView sub = text("", 13.0f, cOnSurfaceVar, false);
+        sub.setGravity(Gravity.END);
+        sub.setPadding(0, 0, 0, dp(8));
+        row.addView(sub);
+        card.addView(row);
+        return new TextView[] { big, sub };
+    }
+
+    private LinearLayout statCard(LinearLayout page) {
+        LinearLayout c = card(page);
+        c.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
+        c.setPadding(dp(20), dp(18), dp(20), dp(20));
+        return c;
+    }
+
+    private SparkView spark(LinearLayout card) {
+        SparkView v = new SparkView(this, cOnSurface, dp(2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        lp.topMargin = dp(12);
+        card.addView(v, lp);
+        return v;
+    }
+
+    private void buildMonitorPage(LinearLayout page) {
+        LinearLayout cpu = statCard(page);
+        TextView[] h = statHeader(cpu, "CPU");
+        cpuBig = h[0];
+        cpuSub = h[1];
+        cpuSpark = spark(cpu);
+
+        section(page, "Cores");
+        LinearLayout cores = statCard(page);
+        LinearLayout row = null;
+        for (int i = 0; i < SysStats.CORES; i++) {
+            if (i % 2 == 0) {
+                row = new LinearLayout(this);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) rlp.topMargin = dp(14);
+                cores.addView(row, rlp);
+            }
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout top = new LinearLayout(this);
+            top.addView(text("CPU " + i, 12.0f, cOnSurfaceVar, true),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            coreFreq[i] = text("–", 12.0f, cOnSurface, false);
+            top.addView(coreFreq[i]);
+            cell.addView(top);
+            FrameLayout track = new FrameLayout(this);
+            track.setBackground(rounded(veil(0.08f), 3));
+            track.setClipToOutline(true);
+            coreBar[i] = new View(this);
+            coreBar[i].setBackground(rounded(cOnSurface, 3));
+            coreBar[i].setPivotX(0f);
+            coreBar[i].setScaleX(0f);
+            track.addView(coreBar[i], new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6)));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+            tlp.topMargin = dp(6);
+            cell.addView(track, tlp);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+            if (i % 2 == 0) clp.rightMargin = dp(10); else clp.leftMargin = dp(10);
+            row.addView(cell, clp);
+        }
+
+        section(page, "GPU");
+        LinearLayout gpu = statCard(page);
+        h = statHeader(gpu, "Adreno");
+        gpuBig = h[0];
+        gpuSub = h[1];
+        gpuSpark = spark(gpu);
+    }
+
+    private void buildBatteryPage(LinearLayout page) {
+        LinearLayout now = statCard(page);
+        TextView[] h = statHeader(now, "Current draw");
+        batBig = h[0];
+        batSub = h[1];
+
+        section(page, "Since unplugged");
+        LinearLayout stats = statCard(page);
+        batLines = text("", 15.0f, cOnSurface, false);
+        batLines.setLineSpacing(dp(6), 1.0f);
+        stats.addView(batLines);
+    }
+
+    private void updateMonitor() {
+        float[] load = sysStats.cpuLoad();
+        long peak = 0;
+        for (int i = 0; i < SysStats.CORES; i++) {
+            long f = SysStats.curFreqKHz(i);
+            peak = Math.max(peak, f);
+            coreFreq[i].setText(f > 0 ? freq(f) : "off");
+            float l = load != null ? load[i + 1] / 100f : 0f;
+            coreBar[i].animate().scaleX(l).setDuration(400L).setInterpolator(EASE).start();
+        }
+        if (load == null) {
+            cpuBig.setText("n/a");
+            cpuSub.setText("Needs the module's SELinux rules");
+        } else {
+            cpuBig.setText(Math.round(load[0]) + "%");
+            cpuSub.setText(peak > 0 ? "Peak " + freq(peak) : "");
+            if (monitorTicks > 0) cpuSpark.push(load[0]); // the first read has no previous sample to diff
+        }
+        long busy = SysStats.gpuBusy();
+        if (busy < 0) {
+            gpuBig.setText("n/a");
+            gpuSub.setText("Needs the module's SELinux rules");
+        } else {
+            gpuBig.setText(busy + "%");
+            long clk = SysStats.gpuClkHz(), max = SysStats.gpuMaxHz(), t = SysStats.gpuTempMilliC();
+            String sub = clk > 0 ? (clk / 1_000_000) + (max > 0 ? " / " + (max / 1_000_000) : "") + " MHz" : "";
+            if (t > 0) sub += String.format(Locale.US, " · %.1f°", t / 1000f);
+            gpuSub.setText(sub);
+            gpuSpark.push(busy);
+        }
+        monitorTicks++;
+    }
+
+    private void updateBattery() {
+        BatteryTracker bt = BatteryTracker.get(this);
+        if (monitorTicks % 10 == 0) bt.sample(); // the totals only move on samples; the live draw is read every tick
+        batBig.setText(bt.nowMa());
+        batSub.setText(bt.tempText() + " · " + bt.sinceText());
+        batLines.setText(TextUtils.join("\n", bt.lines()));
+        monitorTicks++;
+    }
+
+    private static String freq(long kHz) {
+        return kHz >= 1_000_000 ? String.format(Locale.US, "%.2f GHz", kHz / 1e6) : (kHz / 1000) + " MHz";
+    }
 
     private void buildThermalPage(LinearLayout page) {
         LinearLayout head = new LinearLayout(this); // section label with the live sconfig on the right
@@ -1254,6 +1434,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        startMonitor();
         // Changed while the app sat in the background (usually the colours listener has already swapped it):
         // read it here, before the window is shown again, so the old wallpaper never appears. The check is a
         // cheap binder call; only an actual change pays for the read.
@@ -3546,6 +3728,25 @@ public final class MainActivity extends Activity {
 
     private int dp(int px) {
         return Math.round(px * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        resumed = false;
+        mainHandler.removeCallbacks(monitorTick);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            work(() -> {
+                BatteryTracker bt = BatteryTracker.get(this);
+                bt.sample();
+                bt.publish();
+            });
+        }
     }
 
     @Override

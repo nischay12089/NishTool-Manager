@@ -31,7 +31,7 @@ name=NishTools
 version={VERSION}
 versionCode={CODE}
 author=nischay
-description=NishTools {VERSION}: thermal profiles, game touch and USB debugging (stock framework).
+description=NishTools {VERSION}: CPU/GPU monitor, battery stats, thermal profiles, game touch and USB debugging.
 """,
     # magiskpolicy / ksud syntax. ColorOS runs the app (targetSdk 36) as priv_app_36.
     "sepolicy.rule": """allow priv_app_36 hal_touchfeature_xiaomi_service service_manager find
@@ -50,6 +50,12 @@ allow priv_app_36 system_prop property_service set
 allow priv_app property_socket sock_file write
 allow priv_app init unix_stream_socket connectto
 allow priv_app system_prop property_service set
+allow priv_app_36 proc_stat file { read open getattr }
+allow priv_app_36 vendor_sysfs_kgsl file { read open getattr }
+allow priv_app_36 vendor_sysfs_kgsl_gpuclk file { read open getattr }
+allow priv_app proc_stat file { read open getattr }
+allow priv_app vendor_sysfs_kgsl file { read open getattr }
+allow priv_app vendor_sysfs_kgsl_gpuclk file { read open getattr }
 """,
     "README.txt": f"""NishTools {VERSION}
 ==============
@@ -58,6 +64,7 @@ Module (KernelSU / Magisk): flash the zip and reboot.
  - Installs NishTools (com.android.nishtools) as a /system priv-app with its permission and
    power-save XMLs, and hides the old /system/priv-app/PifManager.
  - sepolicy.rule: touch HAL access, the thermal daemon's access to NishTools' scene.json, and
+   Monitor tab reads of /proc/stat and the Adreno kgsl files (read-only), and
    USB debugging: privileged apps may set system_prop properties (the switch sets
    persist.sys.nischaydebug, which pif_init_props.rc acts on). That last rule applies to every
    privileged app on the phone, not only NishTools.
