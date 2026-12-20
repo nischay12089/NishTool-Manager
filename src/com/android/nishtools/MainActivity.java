@@ -803,7 +803,8 @@ public final class MainActivity extends Activity {
                 p -> p == 10 ? "Off" : (50 + p * 5) + "%",
                 p -> tc.setChargeLimit(50 + p * 5));
         TextView note = text("Watts are approximate. Charging resumes 3% below the stop level, "
-                + "and the phone still slows charging when it's hot.", 13.0f, cOnSurfaceVar, false);
+                + "and the phone still slows charging when it's hot. Top speed lets it get warmer first, "
+                + "also while gaming.", 13.0f, cOnSurfaceVar, false);
         note.setPadding(dp(16), dp(10), dp(16), dp(4));
         card.addView(note);
     }

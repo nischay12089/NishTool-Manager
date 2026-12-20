@@ -63,7 +63,7 @@ final class ThermalConfig {
     /** Charging: battery current cap in mA (0 = none) and stop-at-% (100 = off), applied by the daemon. */
     private int chargeMaxMa = 0;
     private int chargeLimit = 100;
-    /** "Top speed": ask the board's `smart_charge` driver for its boosted rate, on top of no flat cap. */
+    /** "Top speed": no flat cap, and the daemon charges by the No limits profile's charge-current table. */
     private boolean chargeTopSpeed = false;
     private JSONObject apps = new JSONObject();
     private int rev;
@@ -112,9 +112,9 @@ final class ThermalConfig {
     synchronized void setAutoGames(boolean on) { autoGames = on; save(); }
     /**
      * Charging speed presets: battery-side current at about 3.9 V; 0 = no cap (the charger's full speed).
-     * "Top speed" shares its 0 = no-cap current with "90 W", but also asks the board's `smart_charge` driver
-     * for its own boosted rate (SecurityCenter's `WIRED_TOP_SPEED_FAST`/"Side Road Charge", see
-     * docs/HYPEROS_RE.md section 10 in Nish-thermalizer) - hence the separate {@link #SPEED_TOP} flag.
+     * "Top speed" shares its 0 = no-cap current with "90 W", but the daemon also charges by the stock No limits
+     * profile's charge-current table (full current to a warmer skin temperature), whatever profile is active -
+     * hence the separate {@link #SPEED_TOP} flag. See charge.rs in Nish-thermalizer.
      */
     static final int[] SPEED_MA = {3800, 8400, 0, 0};
     static final boolean[] SPEED_TOP = {false, false, false, true};
