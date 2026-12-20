@@ -63,6 +63,8 @@ final class ThermalConfig {
     /** Charging: battery current cap in mA (0 = none) and stop-at-% (100 = off), applied by the daemon. */
     private int chargeMaxMa = 0;
     private int chargeLimit = 100;
+    /** "Top speed": ask the board's `smart_charge` driver for its boosted rate, on top of no flat cap. */
+    private boolean chargeTopSpeed = false;
     private JSONObject apps = new JSONObject();
     private int rev;
 
@@ -81,6 +83,7 @@ final class ThermalConfig {
             autoGames = c.optBoolean("autoGames", autoGames);
             chargeMaxMa = c.optInt("chargeMaxMa", chargeMaxMa);
             chargeLimit = c.optInt("chargeLimit", chargeLimit);
+            chargeTopSpeed = c.optBoolean("chargeTopSpeed", chargeTopSpeed);
             apps = c.optJSONObject("apps") != null ? c.getJSONObject("apps") : apps;
         } catch (IOException | JSONException e) {
             Log.i(TAG, "no saved config, using defaults");
@@ -107,24 +110,34 @@ final class ThermalConfig {
 
     synchronized void setProfile(String p) { profile = p; save(); }
     synchronized void setAutoGames(boolean on) { autoGames = on; save(); }
-    /** Charging speed presets: battery-side current at about 3.9 V; 0 = no cap (the charger's full speed). */
-    static final int[] SPEED_MA = {3800, 8400, 0};
-    static final String[] SPEED_LABELS = {"15 W", "33 W", "90 W"};
+    /**
+     * Charging speed presets: battery-side current at about 3.9 V; 0 = no cap (the charger's full speed).
+     * "Top speed" shares its 0 = no-cap current with "90 W", but also asks the board's `smart_charge` driver
+     * for its own boosted rate (SecurityCenter's `WIRED_TOP_SPEED_FAST`/"Side Road Charge", see
+     * docs/HYPEROS_RE.md section 10 in Nish-thermalizer) - hence the separate {@link #SPEED_TOP} flag.
+     */
+    static final int[] SPEED_MA = {3800, 8400, 0, 0};
+    static final boolean[] SPEED_TOP = {false, false, false, true};
+    static final String[] SPEED_LABELS = {"15 W", "33 W", "90 W", "Top speed"};
 
-    static int speedIndex(int ma) {
-        for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == ma) return i;
+    static int speedIndex(int ma, boolean topSpeed) {
+        for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == ma && SPEED_TOP[i] == topSpeed) return i;
         return -1;
     }
 
-    static String speedLabel(int ma) {
-        int i = speedIndex(ma);
+    static String speedLabel(int ma, boolean topSpeed) {
+        int i = speedIndex(ma, topSpeed);
         return i >= 0 ? SPEED_LABELS[i] : String.format(java.util.Locale.US, "%.1f A", ma / 1000f);
     }
 
     synchronized int chargeMaxMa() { return chargeMaxMa; }
     synchronized int chargeLimit() { return chargeLimit; }
-    synchronized void setChargeMaxMa(int ma) { chargeMaxMa = ma; save(); }
+    synchronized boolean chargeTopSpeed() { return chargeTopSpeed; }
+    /** A custom current (the Settings slider): no preset, so also drops "Top speed". */
+    synchronized void setChargeMaxMa(int ma) { chargeMaxMa = ma; chargeTopSpeed = false; save(); }
     synchronized void setChargeLimit(int pct) { chargeLimit = pct; save(); }
+    /** A preset pick (the Quick Settings tile, or a preset segment in Settings). */
+    synchronized void setCharge(int ma, boolean topSpeed) { chargeMaxMa = ma; chargeTopSpeed = topSpeed; save(); }
 
     /** Per-app entry copy, or null. Keys: scene, touch, super, expert, preset, t&lt;mode&gt;. */
     synchronized JSONObject app(String pkg) {
@@ -228,6 +241,7 @@ final class ThermalConfig {
             c.put("autoGames", autoGames);
             c.put("chargeMaxMa", chargeMaxMa);
             c.put("chargeLimit", chargeLimit);
+            c.put("chargeTopSpeed", chargeTopSpeed);
             c.put("apps", apps);
             write(new File(dir, "config.json"), c.toString(2));
             JSONObject scene = buildScene();
@@ -258,11 +272,12 @@ final class ThermalConfig {
         for (int i = 0; i < b.length(); i++) scenes.put(b.get(i));
         out.put("scenes", scenes);
 
-        boolean charging = chargeMaxMa > 0 || chargeLimit < 100;
+        boolean charging = chargeMaxMa > 0 || chargeLimit < 100 || chargeTopSpeed;
         if (charging) {
             JSONObject ch = new JSONObject();
             if (chargeMaxMa > 0) ch.put("max_ma", chargeMaxMa);
             if (chargeLimit < 100) ch.put("limit", chargeLimit);
+            if (chargeTopSpeed) ch.put("top_speed", true);
             out.put("charge", ch);
         }
         switch (profile) {

@@ -762,7 +762,7 @@ public final class MainActivity extends Activity {
     private LinearLayout chargingCard;
     /** ThermalConfig.rev() last drawn: the Control Center tiles change the same settings. */
     private int seenRev = -1;
-    private static final String[] SPEED_LABELS = { "15 W", "33 W", "90 W", "Custom" };
+    private static final String[] SPEED_LABELS = { "15 W", "33 W", "90 W", "Top speed", "Custom" };
 
     private void buildChargingCard(LinearLayout page) {
         ThermalConfig tc = ThermalConfig.get(this);
@@ -777,8 +777,9 @@ public final class MainActivity extends Activity {
         LinearLayout card = chargingCard;
         card.removeAllViews();
         int cap = tc.chargeMaxMa();
+        boolean top = tc.chargeTopSpeed();
         int preset = SPEED_MA.length; // Custom
-        for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == cap) preset = i;
+        for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == cap && ThermalConfig.SPEED_TOP[i] == top) preset = i;
         final int[] mode = { preset };
         TextView speedLabel = text("Speed", 15.0f, cOnSurface, true);
         speedLabel.setPadding(dp(16), 0, dp(16), dp(10));
@@ -792,7 +793,8 @@ public final class MainActivity extends Activity {
                 p -> tc.setChargeMaxMa(500 + p * 500));
         segmented(card, SPEED_LABELS, mode, idx -> {
             boolean isCustom = idx == SPEED_MA.length;
-            tc.setChargeMaxMa(isCustom ? 500 + amps.getProgress() * 500 : SPEED_MA[idx]);
+            if (isCustom) tc.setChargeMaxMa(500 + amps.getProgress() * 500);
+            else tc.setCharge(SPEED_MA[idx], ThermalConfig.SPEED_TOP[idx]);
             custom.setVisibility(isCustom ? View.VISIBLE : View.GONE);
         });
         custom.setVisibility(mode[0] == SPEED_MA.length ? View.VISIBLE : View.GONE);

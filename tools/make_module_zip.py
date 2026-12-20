@@ -5,7 +5,7 @@ import sys, zipfile, datetime
 
 out, fw, nt = sys.argv[1], sys.argv[2], sys.argv[3]
 manual = "--manual" in sys.argv[4:]
-VERSION, CODE = "v1.9", 10
+VERSION, CODE = "v1.9.1", 11
 files = {
     "system/priv-app/NishTools/NishTools.apk": fw + "/app/out/system/priv-app/NishTools/NishTools.apk",
     "system/etc/permissions/privapp-permissions-nishtools.xml": fw + "/app/privapp-permissions-nishtools.xml",
