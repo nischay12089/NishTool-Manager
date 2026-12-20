@@ -926,7 +926,8 @@ public final class MainActivity extends Activity {
 
     // --- Integrity: the controls of a Yasvara-patched framework (Yasvara.java, SPOOF_CATALOG.md) ---
 
-    private TextView integritySvcSub, integrityKeyboxSub, integrityPatchSub, integrityRkpSub, integrityModeSub;
+    private TextView integritySvcSub, integrityKeyboxSub, integrityPatchSub, integrityRkpSub, integrityModeSub,
+            integrityHideSub;
     private LinearLayout integrityApps;
     private static final String[] SPOOF_MODES = { "Default", "Full identity", "Model only" };
 
@@ -950,6 +951,8 @@ public final class MainActivity extends Activity {
                 v -> editSecure("Security patch", "2025-06-01", Yasvara.PATCH_OVERRIDE, "", false, 0));
         integrityRkpSub = row(pi, R.drawable.ic_cloud, "RKP manufacturer", "", cOnSurface,
                 v -> editSecure("RKP manufacturer", "Google", Yasvara.RKP_MANUFACTURER, "", false, 0));
+        integrityHideSub = row(pi, R.drawable.ic_tab_hide, "Hidden from Play Services", "", cOnSurface,
+                v -> showHiddenApps());
 
         section(page, "Device spoof");
         LinearLayout ds = card(page);
@@ -999,6 +1002,10 @@ public final class MainActivity extends Activity {
                 integrityPatchSub.setText(noneOr(Yasvara.getString(cr, Yasvara.PATCH_OVERRIDE, ""), "Device's own"));
                 integrityRkpSub.setText(noneOr(Yasvara.getString(cr, Yasvara.RKP_MANUFACTURER, ""), "Device's own"));
                 integrityModeSub.setText(SPOOF_MODES[spoofMode()]);
+                boolean hiding = Yasvara.getInt(cr, Yasvara.PIF_ENABLED, 0) == 1
+                        || Yasvara.getInt(cr, Yasvara.TRICKY_ENABLED, 1) == 1;
+                integrityHideSub.setText(hiding ? "On: your apps are hidden from Google" : "Off: turn on integrity above");
+                integrityHideSub.setTextColor(hiding ? cOnSurfaceVar : cError);
             });
         });
     }
@@ -1097,6 +1104,50 @@ public final class MainActivity extends Activity {
                     else confirm("Clear keybox?", "Attestation falls back to the phone's own key.", "Clear",
                             () -> integrityCall("Keybox cleared", Yasvara::clearKeybox));
                 }));
+    }
+
+    /**
+     * How the Yasvara framework hides apps: when Play Integrity fix or Keystore spoof is on, filterInstalledPackages
+     * returns only system apps to a Play Services / Store / GSF caller, so Google can't enumerate your user apps.
+     * It's automatic and covers every user-installed app (Yasvara has no per-app list), so this just shows what's
+     * covered. Yasvara's own per-app manager lives in the separate org.yasvara.laras app, not in these files.
+     */
+    private void showHiddenApps() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(sheetTitle("Hidden from Play Services"));
+        TextView intro = text("With Play Integrity fix or Keystore spoof on, Play Services, Play Store and GSF "
+                + "can't see any of your installed apps — the framework shows them only system apps. "
+                + "It covers every user app automatically; there is no list to pick.", 14.0f, cOnSurfaceVar, false);
+        intro.setPadding(dp(20), 0, dp(20), dp(12));
+        body.addView(intro);
+        boolean on = Yasvara.getInt(getContentResolver(), Yasvara.PIF_ENABLED, 0) == 1
+                || Yasvara.getInt(getContentResolver(), Yasvara.TRICKY_ENABLED, 1) == 1;
+        section(body, on ? "Covered now" : "Would be covered");
+        LinearLayout list = card(body);
+        row(list, R.drawable.ic_search, "Counting apps…", "", cOnSurfaceVar, null);
+        final Dialog dlg = sheet(wrapScroll(body));
+        work(() -> {
+            List<AppEntry> apps = loadInstalledApps();
+            List<AppEntry> user = new ArrayList<>();
+            for (AppEntry e : apps) if (!e.system) user.add(e);
+            PackageManager pm = getPackageManager();
+            mainHandler.post(() -> {
+                list.removeAllViews();
+                groupLabel(list, user.size() + " user apps");
+                for (AppEntry e : user) {
+                    Drawable ic = null;
+                    try { ic = pm.getApplicationInfo(e.packageName, 0).loadIcon(pm); } catch (Exception ignored) {}
+                    row(list, ic, e.label, e.packageName, cOnSurface, null);
+                }
+            });
+        });
+    }
+
+    private ScrollView wrapScroll(View content) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(content);
+        return sv;
     }
 
     private void renderIntegrityApps() {
