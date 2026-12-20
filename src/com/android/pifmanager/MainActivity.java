@@ -93,32 +93,13 @@ import java.util.function.Supplier;
  */
 public final class MainActivity extends Activity {
     private static final int NAV_PAD = 6;
-    private static final int TAB_W = 80;
+    private int tabW = 80; // set in buildUi so the few tabs fill the bar
     private static final int REQ_PICK_KEYBOX = 1001;
     private static final int REQ_PICK_PIF_PROP = 1002;
     private static final int REQ_EXPORT_KEYBOX = 1003;
 
-    private static final int TAB_HOME = 0;
-    private static final int TAB_INTEGRITY = 2;
-    private static final int TAB_FEATURES = 3;
-    private static final int TAB_PROFILES = 4;
-    private static final int TAB_GAMES = 5;
-
-    private static final String[] TAB_LABELS = {
-            "Home", "Fingerprint", "Integrity", "Features", "Profiles", "Games", "Hide Apps", "Thermal", "Touch", "About"
-    };
-    private static final int[] TAB_ICONS = {
-            R.drawable.ic_tab_home,
-            R.drawable.ic_tab_device,
-            R.drawable.ic_tab_shield,
-            R.drawable.ic_tab_tune,
-            R.drawable.ic_group,
-            R.drawable.ic_tab_games,
-            R.drawable.ic_tab_hide,
-            R.drawable.ic_thermo,
-            R.drawable.ic_touch,
-            R.drawable.ic_tab_info
-    };
+    private static final String[] TAB_LABELS = { "Thermal", "Touch", "About" };
+    private static final int[] TAB_ICONS = { R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
 
     private static final String[][] INTEGRITY_TOGGLES = {
             { "spoofBuild", "Build fingerprint", "Report the Pixel build to Play Services" },
@@ -241,7 +222,7 @@ public final class MainActivity extends Activity {
     };
     private View selectedTile;
 
-    private int currentTab = TAB_HOME;
+    private int currentTab = 0;
     private int busy;
     private Insets insets;
     private String currentPropText = "";
@@ -333,175 +314,18 @@ public final class MainActivity extends Activity {
         }
         applyBackdrop();
 
-        // 0. Home
-        LinearLayout homePage = page(root, getString(R.string.app_name), null);
-        LinearLayout statusCard = card(homePage);
-        statusCard.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
-        statusCard.setPadding(dp(20), dp(20), dp(20), dp(8));
-        LinearLayout headlineRow = new LinearLayout(this);
-        headlineRow.setGravity(Gravity.CENTER_VERTICAL);
-        statusDot = new View(this);
-        headlineRow.addView(statusDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
-        headline = text("", 22.0f, cOnSurface, false);
-        headline.setPadding(dp(12), 0, 0, 0);
-        headlineRow.addView(headline);
-        statusCard.addView(headlineRow);
-
-        statusText = text("", 14.0f, cOnSurfaceVar, false);
-        statusText.setPadding(0, dp(12), 0, 0);
-        statusText.setLineSpacing(dp(4), 1.0f);
-        statusCard.addView(statusText);
-
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setIndeterminate(true);
-        progress.setIndeterminateTintList(ColorStateList.valueOf(cPrimary));
-        progress.setVisibility(View.INVISIBLE);
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
-        pLp.topMargin = dp(12);
-        statusCard.addView(progress, pLp);
-        setHeadline(cOutline, "Connecting…");
-
-        section(homePage, "Quick actions");
-        LinearLayout quickCard = card(homePage);
-        row(quickCard, R.drawable.ic_cloud, "Fetch latest Pixel Canary",
-                "Newest beta fingerprint", cOnSurface, v -> fetchCanary(null));
-        row(quickCard, R.drawable.ic_key, "Import keybox.xml",
-                "Required for Strong integrity", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
-        row(quickCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android only", cOnSurface, v -> softReboot());
-
-        // 1. Fingerprint
-        LinearLayout fpPage = page(root, "Fingerprint", null);
-        section(fpPage, "Pixel Canary");
-        LinearLayout canaryCard = card(fpPage);
-        row(canaryCard, R.drawable.ic_cloud, "Fetch latest Pixel Canary",
-                "Newest beta fingerprint", cOnSurface, v -> fetchCanary(null));
-        row(canaryCard, R.drawable.ic_tab_device, "Choose Canary device",
-                "Pixel model to imitate", cOnSurface, v -> pickDeviceAndFetch());
-
-        section(fpPage, "pif.prop");
-        LinearLayout pifCard = card(fpPage);
-        row(pifCard, R.drawable.ic_edit, "Edit pif.prop",
-                "By hand", cOnSurface, v -> showEditPifDialog());
-        row(pifCard, R.drawable.ic_upload, "Import pif.prop",
-                "From storage", cOnSurface, v -> pickFile(REQ_PICK_PIF_PROP));
-        row(pifCard, R.drawable.ic_restore, "Reset to default",
-                "Back to the bundled pif.prop", cError, v -> confirm(
-                        "Reset pif.prop?",
-                        "Your custom fingerprint and toggles are replaced by the built-in default.",
-                        "Reset", this::resetPifToApkDefault));
-
-        // 2. Integrity
-        LinearLayout integrityPage = page(root, "Integrity", null);
-        section(integrityPage, "Keybox");
-        LinearLayout kbCard = card(integrityPage);
-        row(kbCard, R.drawable.ic_key, "Import keybox.xml",
-                "Hardware or RKP keybox", cOnSurface, v -> pickFile(REQ_PICK_KEYBOX));
-        row(kbCard, R.drawable.ic_bolt, "Generate software keybox",
-                "EC + RSA, for broken-TEE devices", cOnSurface,
-                v -> confirm(
-                        "Generate software keybox?",
-                        "Creates a fresh 3-tier EC (P-256) + RSA (2048-bit) keybox inside system_server and replaces the current keybox.\n\n"
-                                + "Self-signed software keyboxes fix broken-TEE attestation chains locally; Google Play Strong Integrity still requires a Google-signed keybox.",
-                        "Generate", this::generateSoftwareKeybox));
-        row(kbCard, R.drawable.ic_tab_shield, "Check revocation",
-                "Against Google's live CRL", cOnSurface, v -> inspectKeyboxAndCrl());
-        row(kbCard, R.drawable.ic_upload, "Export keybox.xml",
-                "Save to storage", cOnSurface, v -> startExportKeybox());
-        row(kbCard, R.drawable.ic_delete, "Remove keybox",
-                "Drops to Device integrity", cError, v -> confirm(
-                        "Remove keybox?",
-                        "You will need the keybox.xml file again to restore Strong integrity.",
-                        "Remove", this::clearKeybox));
-
-        section(integrityPage, "Remote Key Provisioning (RKP)");
-        LinearLayout rkpCard = card(integrityPage);
-        rkpStatusSummary = row(rkpCard, R.drawable.ic_cloud, "RKP status",
-                "TEE and StrongBox chains", cOnSurface, v -> showRkpInspector(false));
-        row(rkpCard, R.drawable.ic_restore, "Refresh RKP keys",
-                "Live chains via rkpd", cOnSurface, v -> showRkpInspector(true));
-        row(rkpCard, R.drawable.ic_edit, "Generate RKP CSR",
-                "Base64 CBOR, TEE or StrongBox", cOnSurface, v -> pickRkpCsrInstance());
-
-        section(integrityPage, "Play Integrity");
-        LinearLayout piCard = card(integrityPage);
-        for (String[] t : INTEGRITY_TOGGLES) {
-            switchRow(piCard, t);
-        }
-
-        // 3. Features
-        LinearLayout featPage = page(root, "Features", null);
-        section(featPage, "Pixel spoofing");
-        LinearLayout pxCard = card(featPage);
-        modelSummary = row(pxCard, R.drawable.ic_tab_device, "PixelProps model", "",
-                cOnSurface, v -> pickPixelModel());
-        LinearLayout pxToggles = card(featPage);
-        for (String[] t : APP_TOGGLES) {
-            switchRow(pxToggles, t);
-        }
-
-        section(featPage, "System");
-        LinearLayout sysCard = card(featPage);
-        row(sysCard, R.drawable.ic_bolt, "Optimize and compile apps",
-                "Background dexopt for UI lag", cOnSurface, v -> triggerUiOptimize());
-        row(sysCard, R.drawable.ic_power, "Soft reboot",
-                "Restart Android only", cOnSurface, v -> softReboot());
-        LinearLayout sysToggles = card(featPage);
+        // 0. Thermal, with the one system switch kept from the old Features page
+        LinearLayout thermalPage = page(root, "Thermal", null);
+        LinearLayout sysToggles = card(thermalPage);
         Switch usbDebugSw = toggle(sysToggles, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
+        usbDebugSw.setEnabled(false); // until refreshStatus() has the stored pif.prop to edit
         switches.put(USB_DEBUG_TOGGLE[0], usbDebugSw);
         usbDebugSw.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingSwitches) {
                 saveUsbDebugToggle(usbDebugSw, checked);
             }
         });
-        switchRow(sysToggles, DEBUG_TOGGLE);
-
-        // 4. Device Profile: fixed header + recycled ListView of every installed app
-        buildProfilesPage(root);
-
-        // 5. Games
-        LinearLayout gamesPage = page(root, "Games", null);
-        LinearLayout gmMasterCard = card(gamesPage);
-        switchRow(gmMasterCard, GAME_TOGGLE);
-        section(gamesPage, "Apps");
-        gameList = card(gamesPage);
-
-        // 6. Hide Apps (Rootless HMA-OSS)
-        LinearLayout hmaPage = page(root, "Hide Apps", null);
-        section(hmaPage, "Engine");
-        LinearLayout hmaEngineCard = card(hmaPage);
-        hmaStatusSub = row(hmaEngineCard, R.drawable.ic_tab_hide, "Service status",
-                "Checking system_server hook…", cOnSurface, v -> loadHmaState());
-        LinearLayout hmaToggles = card(hmaPage);
-        hmaMasterSwitch = toggle(hmaToggles, "Enable Hide My Applist",
-                "Hide apps and install sources");
-        hmaMasterSwitch.setOnCheckedChangeListener((btn, checked) -> {
-            if (!syncingHmaSwitch) {
-                updateHmaTopBool("enabled", checked,
-                        checked ? "Hide My Applist enabled" : "Hide My Applist disabled");
-            }
-        });
-        hmaDetailLogSwitch = toggle(hmaToggles, "Detailed HMA logs",
-                "Logcat tag PIF-HMA");
-        hmaDetailLogSwitch.setOnCheckedChangeListener((btn, checked) -> {
-            if (!syncingHmaSwitch) {
-                updateHmaTopBool("detailLog", checked,
-                        checked ? "HMA detail logs enabled" : "HMA detail logs disabled");
-            }
-        });
-        LinearLayout hmaTools = card(hmaPage);
-        hmaPresetSummary = row(hmaTools, R.drawable.ic_tab_shield, "App presets (HMA-OSS)",
-                "Inspect auto-detected detectors, root & Xposed apps",
-                cOnSurface, v -> showPresetInspector());
-        hmaTemplateSummary = row(hmaTools, R.drawable.ic_tab_tune, "Hide list templates",
-                "Create reusable app groups", cOnSurface, v -> showTemplateManager());
-
-        section(hmaPage, "Protected target apps");
-        hmaList = card(hmaPage);
-
-        // 7. Thermal (Nish-thermalizer profiles, scene.json pins, NotGameTurbo touch)
-        buildThermalPage(page(root, "Thermal", null));
+        buildThermalPage(thermalPage);
 
         // 8. Game touch (Xiaomi touchfeature, NotGameTurbo port)
         buildTouchPage(page(root, "Game touch", null));
@@ -537,6 +361,8 @@ public final class MainActivity extends Activity {
         navTrack.addView(navRow, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // bar = screen minus its 12dp side margins and the row padding, shared by the tabs
+        tabW = Math.max(80, (getResources().getConfiguration().screenWidthDp - 24 - 2 * NAV_PAD) / TAB_LABELS.length);
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int tabIdx = i;
             LinearLayout tabItem = new LinearLayout(this);
@@ -556,7 +382,7 @@ public final class MainActivity extends Activity {
             tabItem.addView(tabLabels[i]);
 
             navRow.addView(tabItem, new LinearLayout.LayoutParams(
-                    dp(TAB_W), ViewGroup.LayoutParams.MATCH_PARENT));
+                    dp(tabW), ViewGroup.LayoutParams.MATCH_PARENT));
         }
 
         bottom.addView(navScroll, new LinearLayout.LayoutParams(
@@ -645,11 +471,11 @@ public final class MainActivity extends Activity {
                 p.setPadding(dp(16) + insets.left, insets.top, dp(16) + insets.right, 0);
             }
         }
-        profileListView.setPadding(0, 0, 0, navSpace);
+        if (profileListView != null) profileListView.setPadding(0, 0, 0, navSpace);
     }
 
     private void selectTab(int idx) {
-        float targetX = dp(NAV_PAD) + (dp(TAB_W) * idx) + dp((TAB_W - 64) / 2);
+        float targetX = dp(NAV_PAD) + (dp(tabW) * idx) + dp((tabW - 64) / 2);
         if (idx != currentTab) {
             View p = pages.get(idx);
             View content = p instanceof ScrollView ? ((ScrollView) p).getChildAt(0) : null;
@@ -1690,7 +1516,7 @@ public final class MainActivity extends Activity {
 
     private void work(final Runnable task) {
         busy++;
-        progress.setVisibility(View.VISIBLE);
+        if (progress != null) progress.setVisibility(View.VISIBLE); // the spinner lived on the old Home page
         executor.execute(() -> {
             try {
                 task.run();
@@ -1699,7 +1525,7 @@ public final class MainActivity extends Activity {
                     busy--;
                     if (busy <= 0) {
                         busy = 0;
-                        progress.setVisibility(View.INVISIBLE);
+                        if (progress != null) progress.setVisibility(View.INVISIBLE);
                     }
                 });
             }
@@ -1749,9 +1575,6 @@ public final class MainActivity extends Activity {
 
     private void refreshAll() {
         refreshStatus();
-        refreshRkpSummary();
-        loadGameApps();
-        loadHmaState();
     }
 
     private void refreshStatus() {
@@ -1766,39 +1589,8 @@ public final class MainActivity extends Activity {
     private void bindStatusUi(PifServiceClient.Status st, String fallbackProp,
             PifServiceClient.OpResult hmaRes) {
         currentPropText = (st.ok && !st.propText.isEmpty()) ? st.propText : fallbackProp;
-        Map<String, String> props = parsePropLines(currentPropText);
-        String profile = props.getOrDefault("MODEL", "Unknown") + " · "
-                + props.getOrDefault("SECURITY_PATCH", "no patch level");
-
-        String hmaDesc;
-        if (!hmaRes.ok) {
-            hmaDesc = "Flash updated services.jar";
-        } else {
-            JSONObject hma = parseJsonSafe(hmaRes.message);
-            boolean hmaOn = hma.optBoolean("enabled", false);
-            JSONObject scope = hma.optJSONObject("scope");
-            int hmaCount = scope != null ? scope.length() : 0;
-            hmaDesc = hmaOn ? ("Active (" + hmaCount + " target apps)") : "Disabled";
-        }
-
-        String summary = st.ok
-                ? ("Profile\t" + profile
-                        + "\nSource\t" + (st.customPif ? "Custom override" : "Built-in default")
-                        + "\nKeybox\t" + (st.hasKeybox ? shortKeybox(st.keyboxDesc) : "Not loaded")
-                        + "\nHide Apps\t" + hmaDesc)
-                : ("Profile\t" + profile
-                        + "\nBridge\t" + st.keyboxDesc
-                        + "\nConfig\tBundled pif.prop");
-
-        SpannableString sp = new SpannableString(summary);
-        sp.setSpan(new TabStopSpan.Standard(dp(76)), 0, sp.length(),
-                Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-        // hanging indent: a long value wraps under its value column, not under the labels
-        sp.setSpan(new android.text.style.LeadingMarginSpan.Standard(0, dp(76)), 0, sp.length(),
-                Spanned.SPAN_INCLUSIVE_INCLUSIVE);
-        statusText.setText(sp);
-        bindHeadline(st);
-        modelSummary.setText(modelLabel(props.get("pixelPropsModel")));
+        Switch usb = switches.get(KEY_USB_DEBUG);
+        if (usb != null) usb.setEnabled(true);
         syncSwitchesFromProp(currentPropText);
     }
 
