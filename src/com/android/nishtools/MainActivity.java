@@ -14,6 +14,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.content.ContentResolver;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -99,9 +100,10 @@ public final class MainActivity extends Activity {
     private static final int REQ_PICK_PIF_PROP = 1002;
     private static final int REQ_EXPORT_KEYBOX = 1003;
 
-    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "About" };
+    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "Integrity", "About" };
     private static final int[] TAB_ICONS = {
-            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
+            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_shield,
+            R.drawable.ic_tab_info };
     private static final int TAB_MONITOR = 0;
     private static final int TAB_BATTERY = 1;
 
@@ -341,6 +343,7 @@ public final class MainActivity extends Activity {
         buildTouchPage(page(root, "Game touch", null));
 
         // 8. About
+        buildIntegrityPage(page(root, "Integrity", null));
         buildAbout(page(root, "About", null));
 
         // Floating glass bottom bar
@@ -919,6 +922,216 @@ public final class MainActivity extends Activity {
         thermalList = card(page);
         renderThermalApps();
         refreshThermalStatus();
+    }
+
+    // --- Integrity: the controls of a Yasvara-patched framework (Yasvara.java, SPOOF_CATALOG.md) ---
+
+    private TextView integritySvcSub, integrityKeyboxSub, integrityPatchSub, integrityRkpSub, integrityModeSub;
+    private LinearLayout integrityApps;
+    private static final String[] SPOOF_MODES = { "Default", "Full identity", "Model only" };
+
+    private void buildIntegrityPage(LinearLayout page) {
+        section(page, "Status");
+        LinearLayout st = card(page);
+        integritySvcSub = row(st, R.drawable.ic_tab_shield, "Integrity service", "Checking…", cOnSurface,
+                v -> refreshIntegrity());
+        integrityKeyboxSub = row(st, R.drawable.ic_key, "Keybox", "Checking…", cOnSurface, v -> keyboxActions());
+
+        section(page, "Play Integrity");
+        LinearLayout pi = card(page);
+        secureToggle(pi, "Play Integrity fix", "Report the spoofed build to Play Services", Yasvara.PIF_ENABLED, 0);
+        row(pi, R.drawable.ic_edit, "PIF config", "Paste or import pif.json", cOnSurface,
+                v -> editSecure("PIF config", "pif.json", Yasvara.PIF_CONFIG, "", true, REQ_PICK_PIF_PROP));
+        secureToggle(pi, "Keystore spoof", "Answer attestation with the keybox", Yasvara.TRICKY_ENABLED, 1);
+        row(pi, R.drawable.ic_group, "Keystore apps", "Apps that get the spoofed attestation", cOnSurface,
+                v -> editSecure("Keystore apps", "One package per line", Yasvara.TRICKY_TARGETS,
+                        Yasvara.DEFAULT_TARGETS, true, 0));
+        integrityPatchSub = row(pi, R.drawable.ic_restore, "Security patch", "", cOnSurface,
+                v -> editSecure("Security patch", "2025-06-01", Yasvara.PATCH_OVERRIDE, "", false, 0));
+        integrityRkpSub = row(pi, R.drawable.ic_cloud, "RKP manufacturer", "", cOnSurface,
+                v -> editSecure("RKP manufacturer", "Google", Yasvara.RKP_MANUFACTURER, "", false, 0));
+
+        section(page, "Device spoof");
+        LinearLayout ds = card(page);
+        integrityModeSub = row(ds, R.drawable.ic_tab_device, "Spoof mode", "", cOnSurface, null);
+        ((View) integrityModeSub.getParent().getParent()).setOnClickListener(v -> showGlass(new AlertDialog.Builder(this)
+                .setTitle("Spoof mode")
+                .setSingleChoiceItems(SPOOF_MODES, spoofMode(), (d, w) -> {
+                    d.dismiss();
+                    saveSecure(Yasvara.SPOOF_MODE, String.valueOf(w), false, "Spoof mode: " + SPOOF_MODES[w], null);
+                })));
+        secureToggle(ds, "Google Photos", "Unlimited backup as a Pixel XL", Yasvara.PHOTOS_SPOOF, 1);
+        secureToggle(ds, "Snapchat", "Report a Pixel XL to Snapchat", Yasvara.SNAP_SPOOF, 1);
+
+        section(page, "Per-app device");
+        integrityApps = card(page);
+        renderIntegrityApps();
+
+        section(page, "Actions");
+        LinearLayout act = card(page);
+        row(act, R.drawable.ic_power, "Restart Google services", "Play Services, Play Store, GSF", cOnSurface,
+                v -> integrityCall("Google services restarted", () -> Yasvara.restart(Yasvara.GOOGLE)));
+        row(act, R.drawable.ic_delete, "Clear integrity cache", "Forget cached verdicts and tokens", cOnSurface,
+                v -> integrityCall("Integrity cache cleared", Yasvara::purgeCache));
+        refreshIntegrity();
+    }
+
+    private int spoofMode() {
+        return Math.max(0, Math.min(2, Yasvara.getInt(getContentResolver(), Yasvara.SPOOF_MODE, 0)));
+    }
+
+    private void refreshIntegrity() {
+        work(() -> {
+            boolean up = Yasvara.service() != null;
+            String kb;
+            try {
+                kb = up ? (TextUtils.isEmpty(Yasvara.keyboxInfo()) ? "None imported" : "Imported") : "Service not found";
+            } catch (Throwable t) {
+                kb = "Unreadable: " + t.getMessage();
+            }
+            String keybox = kb;
+            mainHandler.post(() -> {
+                if (integritySvcSub == null) return;
+                integritySvcSub.setText(up ? "Running" : "Not found: needs the patched framework");
+                integritySvcSub.setTextColor(up ? cOnSurfaceVar : cError);
+                integrityKeyboxSub.setText(keybox + " · tap to import or clear");
+                ContentResolver cr = getContentResolver();
+                integrityPatchSub.setText(noneOr(Yasvara.getString(cr, Yasvara.PATCH_OVERRIDE, ""), "Device's own"));
+                integrityRkpSub.setText(noneOr(Yasvara.getString(cr, Yasvara.RKP_MANUFACTURER, ""), "Device's own"));
+                integrityModeSub.setText(SPOOF_MODES[spoofMode()]);
+            });
+        });
+    }
+
+    private static String noneOr(String v, String none) {
+        return TextUtils.isEmpty(v) ? none : v;
+    }
+
+    private interface Op { void run() throws Exception; }
+
+    /** A call to the integrity service off the main thread, then a toast and a status refresh. */
+    private void integrityCall(String okMsg, Op op) {
+        work(() -> {
+            String msg = okMsg;
+            try {
+                op.run();
+            } catch (Throwable t) {
+                msg = "Failed: " + t.getMessage();
+            }
+            String m = msg;
+            mainHandler.post(() -> { toast(m); refreshIntegrity(); });
+        });
+    }
+
+    /** Writes one Settings.Secure key (empty = back to the framework's default), restarting Google if asked. */
+    private void saveSecure(String key, String value, boolean restartGoogle, String okMsg, Runnable onFail) {
+        work(() -> {
+            String msg = okMsg;
+            boolean ok = true;
+            try {
+                Yasvara.put(getContentResolver(), key, value.isEmpty() ? null : value);
+                if (restartGoogle && Yasvara.service() != null) Yasvara.restart(Yasvara.GOOGLE);
+            } catch (Throwable t) {
+                ok = false;
+                msg = "Not saved: " + t.getMessage();
+            }
+            String m = msg;
+            boolean saved = ok;
+            mainHandler.post(() -> {
+                toast(m);
+                if (!saved && onFail != null) onFail.run();
+                refreshIntegrity();
+            });
+        });
+    }
+
+    /** A switch bound to an int Settings.Secure key; Play Services is restarted so the change applies now. */
+    private void secureToggle(LinearLayout parent, String title, String sub, String key, int def) {
+        Switch sw = toggle(parent, title, sub);
+        sw.setChecked(Yasvara.getInt(getContentResolver(), key, def) == 1);
+        final boolean[] quiet = { false };
+        sw.setOnCheckedChangeListener((b, on) -> {
+            if (quiet[0]) return;
+            saveSecure(key, on ? "1" : "0", true, title + (on ? " on" : " off"),
+                    () -> { quiet[0] = true; sw.setChecked(!on); quiet[0] = false; });
+        });
+    }
+
+    private void editSecure(String title, String hint, String key, String def, boolean multiline, int importReq) {
+        EditText et = field(hint, Yasvara.getString(getContentResolver(), key, def));
+        if (multiline) {
+            et.setSingleLine(false);
+            et.setMinLines(4);
+            et.setMaxLines(12);
+            et.setGravity(Gravity.TOP);
+            et.setTypeface(Typeface.MONOSPACE);
+            et.setTextSize(13.0f);
+        }
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(sheetTitle(title));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(20), 0, dp(20), dp(8));
+        body.addView(et, lp);
+        final Dialog[] dlg = new Dialog[1];
+        if (importReq != 0) {
+            Button imp = textButton("Import file", cPrimary, v -> { dlg[0].dismiss(); pickFile(importReq); });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ilp.leftMargin = dp(12);
+            body.addView(imp, ilp);
+        }
+        body.addView(sheetActionBar(false, null, () -> dlg[0].dismiss(), () -> {
+            dlg[0].dismiss();
+            saveSecure(key, et.getText().toString().trim(), true, title + " saved", null);
+        }));
+        dlg[0] = sheet(body);
+    }
+
+    private void keyboxActions() {
+        showGlass(new AlertDialog.Builder(this)
+                .setTitle("Keybox")
+                .setItems(new String[] { "Import keybox.xml", "Clear keybox" }, (d, w) -> {
+                    if (w == 0) pickFile(REQ_PICK_KEYBOX);
+                    else confirm("Clear keybox?", "Attestation falls back to the phone's own key.", "Clear",
+                            () -> integrityCall("Keybox cleared", Yasvara::clearKeybox));
+                }));
+    }
+
+    private void renderIntegrityApps() {
+        ContentResolver cr = getContentResolver();
+        JSONObject map = Yasvara.appMap(cr);
+        renderAppList(integrityApps, Yasvara.mappedApps(cr), "Add app", "Show one app another device",
+                pkg -> "As " + Yasvara.profileName(map.optString(pkg)), this::showDeviceEditor);
+    }
+
+    private void showDeviceEditor(String pkg, String appLabel, Drawable appIcon) {
+        String cur = Yasvara.appMap(getContentResolver()).optString(pkg, "");
+        final String[] sel = { cur.isEmpty() ? Yasvara.PROFILE_IDS[0] : cur };
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        section(body, "Device");
+        TextView sub = row(body, R.drawable.ic_tab_device, "Report as", Yasvara.profileName(sel[0]), cOnSurface, null);
+        ((View) sub.getParent().getParent()).setOnClickListener(
+                v -> choose("Report as", Yasvara.PROFILE_IDS, Yasvara.PROFILE_NAMES, sel, sub));
+        appSheet(pkg, appLabel, appIcon, !cur.isEmpty(), body,
+                () -> assignDevice(pkg, null), () -> assignDevice(pkg, sel[0]));
+    }
+
+    /** The framework reads the map when the app starts, so the app is restarted to pick it up now. */
+    private void assignDevice(String pkg, String profileId) {
+        work(() -> {
+            String msg = profileId == null ? "Removed" : "Reports as " + Yasvara.profileName(profileId);
+            try {
+                Yasvara.assign(getContentResolver(), pkg, profileId);
+                if (Yasvara.service() != null) Yasvara.restart(pkg);
+            } catch (Throwable t) {
+                msg = "Not saved: " + t.getMessage();
+            }
+            String m = msg;
+            mainHandler.post(() -> { toast(m); renderIntegrityApps(); });
+        });
     }
 
     private void buildTouchPage(LinearLayout page) {
@@ -2211,33 +2424,14 @@ public final class MainActivity extends Activity {
         }
         final Uri uri = data.getData();
         if (requestCode == REQ_PICK_KEYBOX) {
-            work(() -> {
-                try {
-                    final PifServiceClient.OpResult res = PifServiceClient.setKeybox(readUriText(uri));
-                    if (res.ok) {
-                        PifServiceClient.restartTargets();
-                    }
-                    mainHandler.post(() -> {
-                        applied(res.ok, res.ok ? ("Imported keybox: " + res.message) : res.message);
-                        refreshStatus();
-                    });
-                } catch (Throwable t) {
-                    mainHandler.post(() -> toast("Keybox import failed: " + t.getMessage()));
-                }
-            });
+            integrityCall("Keybox imported", () -> Yasvara.setKeybox(readUriText(uri)));
         } else if (requestCode == REQ_PICK_PIF_PROP) {
             work(() -> {
                 try {
-                    final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(readUriText(uri));
-                    if (res.ok) {
-                        PifServiceClient.restartTargets();
-                    }
-                    mainHandler.post(() -> {
-                        applied(res.ok, res.ok ? "Imported pif.prop & restarted GMS" : res.message);
-                        refreshStatus();
-                    });
+                    String text = readUriText(uri).trim();
+                    mainHandler.post(() -> saveSecure(Yasvara.PIF_CONFIG, text, true, "PIF config imported", null));
                 } catch (Throwable t) {
-                    mainHandler.post(() -> toast("pif.prop import failed: " + t.getMessage()));
+                    mainHandler.post(() -> toast("Import failed: " + t.getMessage()));
                 }
             });
         } else if (requestCode == REQ_EXPORT_KEYBOX) {
