@@ -1,4 +1,4 @@
-package com.android.pifmanager;
+package com.android.nishtools;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -758,6 +758,44 @@ public final class MainActivity extends Activity {
         return sub;
     }
 
+    private static final int[] SPEED_MA = ThermalConfig.SPEED_MA;
+    private static final String[] SPEED_LABELS = { "15 W", "33 W", "90 W", "Custom" };
+
+    private void buildChargingCard(LinearLayout page) {
+        ThermalConfig tc = ThermalConfig.get(this);
+        section(page, "Charging");
+        LinearLayout card = card(page);
+        card.setPadding(0, dp(16), 0, dp(12));
+        int cap = tc.chargeMaxMa();
+        int preset = SPEED_MA.length; // Custom
+        for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == cap) preset = i;
+        final int[] mode = { preset };
+        TextView speedLabel = text("Speed", 15.0f, cOnSurface, true);
+        speedLabel.setPadding(dp(16), 0, dp(16), dp(10));
+        card.addView(speedLabel);
+        LinearLayout custom = new LinearLayout(this);
+        custom.setOrientation(LinearLayout.VERTICAL);
+        // Custom: 0.5 A steps from 0.5 to 15.5 A (the profiles' own ceiling is 15.6 A)
+        int start = cap > 0 ? cap : 5000;
+        SeekBar amps = slider(custom, "Current limit", 30, Math.max(0, Math.min(30, (start - 500) / 500)),
+                p -> String.format(java.util.Locale.US, "%.1f A", (500 + p * 500) / 1000f),
+                p -> tc.setChargeMaxMa(500 + p * 500));
+        segmented(card, SPEED_LABELS, mode, idx -> {
+            boolean isCustom = idx == SPEED_MA.length;
+            tc.setChargeMaxMa(isCustom ? 500 + amps.getProgress() * 500 : SPEED_MA[idx]);
+            custom.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+        });
+        custom.setVisibility(mode[0] == SPEED_MA.length ? View.VISIBLE : View.GONE);
+        card.addView(custom);
+        slider(card, "Stop charging at", 10, (tc.chargeLimit() - 50) / 5,
+                p -> p == 10 ? "Off" : (50 + p * 5) + "%",
+                p -> tc.setChargeLimit(50 + p * 5));
+        TextView note = text("Watts are approximate. Charging resumes 3% below the stop level, "
+                + "and the phone still slows charging when it's hot.", 13.0f, cOnSurfaceVar, false);
+        note.setPadding(dp(16), dp(10), dp(16), dp(4));
+        card.addView(note);
+    }
+
     private void buildBatteryPage(LinearLayout page) {
         LinearLayout now = statCard(page);
         now.setPadding(dp(8), dp(18), dp(8), dp(20));
@@ -771,6 +809,7 @@ public final class MainActivity extends Activity {
         batLevel = dashStat(row, "Level", 32);
         batState = dashStat(row, "On battery", 32);
         batStateLabel = (TextView) ((ViewGroup) batState.getParent()).getChildAt(1);
+        buildChargingCard(page);
 
         LinearLayout table = batteryDetail = detailBody();
         String[][] rows = BatteryTracker.get(this).rows();
@@ -900,8 +939,8 @@ public final class MainActivity extends Activity {
                 : "Fixed sconfig " + ThermalConfig.sconfigLabel(Integer.parseInt(p.substring("sconfig:".length())));
     }
 
-    private static final String[] TILE_LABELS = {"Auto", "Balanced", "Performance", "Battery", "No limits", "Gaming"};
-    private static final int[] TILE_ICONS = {R.drawable.ic_auto, R.drawable.ic_balance, R.drawable.ic_bolt,
+    static final String[] TILE_LABELS = {"Auto", "Balanced", "Performance", "Battery", "No limits", "Gaming"};
+    static final int[] TILE_ICONS = {R.drawable.ic_auto, R.drawable.ic_balance, R.drawable.ic_bolt,
             R.drawable.ic_battery, R.drawable.ic_gauge, R.drawable.ic_tab_games, R.drawable.ic_tab_tune};
 
     /** Preset grid: one tile per profile (2 per row), the active one filled; a hint line under it. */
@@ -1337,12 +1376,17 @@ public final class MainActivity extends Activity {
 
     /** Discrete slider 0..max: thick track, ink fill, a tick per step, the value spelled out on the right. */
     private SeekBar slider(LinearLayout parent, String label, int max, int value, int def) {
+        return slider(parent, label, max, value, p -> sliderValue(p, def), null);
+    }
+
+    private SeekBar slider(LinearLayout parent, String label, int max, int value,
+            java.util.function.IntFunction<String> fmt, java.util.function.IntConsumer onRelease) {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(dp(16), dp(12), dp(16), 0);
         head.addView(text(label, 15.0f, cOnSurface, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        TextView t = text(sliderValue(value, def), 14.0f, cOnSurfaceVar, false);
+        TextView t = text(fmt.apply(value), 14.0f, cOnSurfaceVar, false);
         head.addView(t);
         parent.addView(head);
 
@@ -1371,13 +1415,13 @@ public final class MainActivity extends Activity {
         tick.setShape(GradientDrawable.OVAL);
         tick.setColor(cOnSurfaceVar);
         tick.setSize(dp(4), dp(4));
-        s.setTickMark(tick);
+        if (max <= 12) s.setTickMark(tick); // a dot per step only while the steps are few
         s.setPadding(dp(28), dp(10), dp(28), dp(10)); // thumb edge lines up with the label's 16dp inset
         s.setContentDescription(label);
         s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar sb, int p, boolean user) {
-                t.setText(sliderValue(p, def));
+                t.setText(fmt.apply(p));
                 if (user) sb.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             }
             @Override
@@ -1387,6 +1431,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
                 sb.animate().scaleY(1.0f).setDuration(200L).start();
+                if (onRelease != null) onRelease.accept(sb.getProgress());
             }
         });
         parent.addView(s);

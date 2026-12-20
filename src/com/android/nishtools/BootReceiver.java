@@ -1,4 +1,4 @@
-package com.android.pifmanager;
+package com.android.nishtools;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

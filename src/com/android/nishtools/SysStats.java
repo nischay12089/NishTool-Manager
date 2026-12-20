@@ -1,4 +1,4 @@
-package com.android.pifmanager;
+package com.android.nishtools;
 
 import java.io.BufferedReader;
 import java.io.FileReader;

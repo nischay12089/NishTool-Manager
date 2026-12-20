@@ -3,7 +3,7 @@
 import sys, zipfile, datetime
 
 out, fw, nt = sys.argv[1], sys.argv[2], sys.argv[3]
-VERSION, CODE = "v1.8", 9
+VERSION, CODE = "v1.9", 10
 files = {
     "system/priv-app/NishTools/NishTools.apk": fw + "/app/out/system/priv-app/NishTools/NishTools.apk",
     "system/etc/permissions/privapp-permissions-nishtools.xml": fw + "/app/privapp-permissions-nishtools.xml",
@@ -73,11 +73,12 @@ Module (KernelSU / Magisk): flash the zip and reboot.
 thermal_daemon/android.hardware.thermal-service.qti
    Nish-thermalizer daemon that reads /data/user_de/0/com.android.nishtools/files/scene.json.
    Replace /vendor/bin/hw/android.hardware.thermal-service.qti with it
-   (0755 root:shell, u:object_r:mi_thermald_exec:s0). Until then, Thermal profiles and app pins
-   are saved but ignored (the old daemon looks in the old app's folder).
+   (0755 root:shell, u:object_r:mi_thermald_exec:s0). Until then, Thermal profiles, app pins and the
+   charging controls are saved but ignored (the old daemon looks in the old app's folder).
 
 vendor_sepolicy/thermal_clients_sepolicy.cil
-   The daemon rules for a rootless ROM: append to /vendor/etc/selinux/vendor_sepolicy.cil.
+   The daemon's and the Monitor tab's rules for a ROM without KernelSU: append to
+   /vendor/etc/selinux/vendor_sepolicy.cil.
 
 Not part of this zip: the rc spoof and locked-bootloader spoof (pif_init_props.rc / .sh) live on
 /system and keep running. With stock framework.jar and services.jar, Play Integrity spoofing,

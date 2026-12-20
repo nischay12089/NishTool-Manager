@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Force "$Build\dex", "$Out\system\priv-app\NishTool
 & $Aapt2 compile --dir "$App\res" -o "$Build\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 & $Aapt2 link -I $AndroidJar --manifest "$App\AndroidManifest.xml" -A "$App\assets" `
-    --rename-manifest-package com.android.nishtools --java "$Build\gen" -o "$Build\unaligned.apk" "$Build\res.zip"
+    --java "$Build\gen" -o "$Build\unaligned.apk" "$Build\res.zip"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 $src = @(Get-ChildItem "$Build\gen", "$App\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName })
