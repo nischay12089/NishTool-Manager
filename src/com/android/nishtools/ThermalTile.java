@@ -29,9 +29,10 @@ public class ThermalTile extends TileService {
         if (t == null) return;
         String p = ThermalConfig.get(this).profile();
         int i = Arrays.asList(ThermalConfig.PROFILE_IDS).indexOf(p);
-        t.setLabel("Thermal");
-        t.setSubtitle(i >= 0 ? MainActivity.TILE_LABELS[i] : "sconfig " + p.substring("sconfig:".length()));
-        t.setIcon(Icon.createWithResource(this, MainActivity.TILE_ICONS[i >= 0 ? i : MainActivity.TILE_ICONS.length - 1]));
+        // the value is the label: ColorOS' Control Center shows no subtitles
+        t.setLabel(i >= 0 ? MainActivity.TILE_LABELS[i] : "sconfig " + p.substring("sconfig:".length()));
+        t.setSubtitle("Thermal");
+        t.setIcon(Icon.createWithResource(this, R.drawable.ic_thermo));
         t.setState(Tile.STATE_ACTIVE);
         t.updateTile();
     }

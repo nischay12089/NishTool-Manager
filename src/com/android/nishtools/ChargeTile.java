@@ -22,8 +22,9 @@ public class ChargeTile extends TileService {
     private void paint() {
         Tile t = getQsTile();
         if (t == null) return;
-        t.setLabel("Charging");
-        t.setSubtitle(ThermalConfig.speedLabel(ThermalConfig.get(this).chargeMaxMa()));
+        // the value is the label: ColorOS' Control Center shows no subtitles
+        t.setLabel(ThermalConfig.speedLabel(ThermalConfig.get(this).chargeMaxMa()));
+        t.setSubtitle("Charging");
         t.setIcon(Icon.createWithResource(this, R.drawable.ic_bolt));
         t.setState(Tile.STATE_ACTIVE);
         t.updateTile();

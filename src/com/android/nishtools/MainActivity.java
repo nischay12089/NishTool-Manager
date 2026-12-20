@@ -759,13 +759,23 @@ public final class MainActivity extends Activity {
     }
 
     private static final int[] SPEED_MA = ThermalConfig.SPEED_MA;
+    private LinearLayout chargingCard;
+    /** ThermalConfig.rev() last drawn: the Control Center tiles change the same settings. */
+    private int seenRev = -1;
     private static final String[] SPEED_LABELS = { "15 W", "33 W", "90 W", "Custom" };
 
     private void buildChargingCard(LinearLayout page) {
         ThermalConfig tc = ThermalConfig.get(this);
         section(page, "Charging");
-        LinearLayout card = card(page);
-        card.setPadding(0, dp(16), 0, dp(12));
+        chargingCard = card(page);
+        chargingCard.setPadding(0, dp(16), 0, dp(12));
+        renderChargingCard();
+    }
+
+    private void renderChargingCard() {
+        ThermalConfig tc = ThermalConfig.get(this);
+        LinearLayout card = chargingCard;
+        card.removeAllViews();
         int cap = tc.chargeMaxMa();
         int preset = SPEED_MA.length; // Custom
         for (int i = 0; i < SPEED_MA.length; i++) if (SPEED_MA[i] == cap) preset = i;
@@ -1619,11 +1629,30 @@ public final class MainActivity extends Activity {
         buildUi();
     }
 
+    /** A tile tapped in Control Center changed the profile or charging speed: redraw what shows them. */
+    private void syncFromConfig() {
+        int rev = ThermalConfig.get(this).rev();
+        if (rev == seenRev) return;
+        seenRev = rev;
+        if (thermalTiles != null) {
+            renderProfileTiles();
+            refreshThermalStatus();
+        }
+        if (chargingCard != null) renderChargingCard();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) syncFromConfig(); // focus comes back when Control Center closes over the app
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         startMonitor();
+        syncFromConfig();
         // Changed while the app sat in the background (usually the colours listener has already swapped it):
         // read it here, before the window is shown again, so the old wallpaper never appears. The check is a
         // cheap binder call; only an actual change pays for the read.
