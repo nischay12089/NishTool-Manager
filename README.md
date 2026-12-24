@@ -1,6 +1,6 @@
-# PifManager
+# NishTools
 
-Manager app for the rootless NishTools ROM payload, installed as `/system/priv-app/PifManager/PifManager.apk`.
+Thermal, charging, game touch and monitoring app, installed as `/system/priv-app/NishTools/NishTools.apk`.
 
 ## Thermal tab
 
@@ -19,7 +19,7 @@ Works with the Nish-thermalizer daemon. No root: the app runs as `priv_app`.
 - **Game touch.** A port of NotGameTurbo, driving the Xiaomi `vendor.xiaomi.hw.touchfeature.ITouchFeature/default`
   HAL with these modes: game mode, super report rate, panel rotation, the five tuning sliders and the expert
   preset. It turns on by itself for every built-in game and for any app you add. `GameService` checks the
-  foreground app every 2 s. `BootReceiver` starts it at boot, and `sysconfig-nishtools.xml` (power-save allowlist) keeps it running. PifManager is deliberately not `persistent`: persistent apps cannot be updated with `adb install`.
+  foreground app every 2 s. `BootReceiver` starts it at boot, and `sysconfig-nishtools.xml` (power-save allowlist) keeps it running. NishTools is deliberately not `persistent`: persistent apps cannot be updated with `adb install`.
 
 Device requirements:
 - `privapp-permissions-nishtools.xml` in `/system/etc/permissions/`, which grants `PACKAGE_USAGE_STATS`, and `sysconfig-nishtools.xml` in `/system/etc/sysconfig/`.

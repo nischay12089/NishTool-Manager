@@ -5,8 +5,6 @@ import android.app.AlertDialog;
 import android.app.WallpaperManager;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -14,7 +12,6 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.content.ContentResolver;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -34,14 +31,12 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
-import android.text.style.TabStopSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.Button;
@@ -58,22 +53,12 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import android.app.AppOpsManager;
 import android.widget.SeekBar;
@@ -83,12 +68,10 @@ import java.nio.file.Files;
 import java.io.File;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * Rootless PIF & Hide My Applist manager UI ("ニシュチャイTools").
@@ -96,111 +79,23 @@ import java.util.function.Supplier;
 public final class MainActivity extends Activity {
     private static final int NAV_PAD = 6;
     private int tabW = 80; // set in buildUi so the few tabs fill the bar
-    private static final int REQ_PICK_KEYBOX = 1001;
-    private static final int REQ_PICK_PIF_PROP = 1002;
-    private static final int REQ_EXPORT_KEYBOX = 1003;
 
-    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "Integrity", "About" };
+    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "About" };
     private static final int[] TAB_ICONS = {
-            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_shield,
-            R.drawable.ic_tab_info };
+            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
     private static final int TAB_MONITOR = 0;
     private static final int TAB_BATTERY = 1;
-
-    private static final String[][] INTEGRITY_TOGGLES = {
-            { "spoofBuild", "Build fingerprint", "Report the Pixel build to Play Services" },
-            { "spoofProps", "System properties", "Hide ROM properties from DroidGuard" },
-            { "spoofProvider", "Keystore provider", "Intercept attestation in AndroidKeyStore" },
-            { "spoofKeybox", "Keybox attestation", "Sign attestation with the active keybox" },
-            { "spoofBrokenTee", "Broken-TEE fallback", "Software key when the TEE fails" },
-            { "forceSoftwareTee", "Force software TEE", "Skip TEE and StrongBox always" },
-            { "spoofSignature", "Release signature", "Present the AOSP release signature" },
-            { "spoofVendingBuild", "Play Store build", "Apply the fingerprint to Play Store" },
-            { "spoofVendingSdk", "Play Store legacy SDK", "Report SDK 32 for the legacy verdict" }
-    };
-
-    private static final String[][] APP_TOGGLES = {
-            { "spoofPixelProps", "Pixel features", "Pixel model properties for Google apps" },
-            { "spoofPhotos", "Google Photos", "Original-quality backup" },
-            { "spoofTensorFeatures", "Tensor features", "Unlock Tensor-only Google features" },
-            { "spoofSnapchat", "Snapchat", "Device profile for Snapchat" }
-    };
-
-    private static final String[] PROFILE_TOGGLE = {
-            "spoofGameProps", "Device profiles", "Apply each app's device profile and custom identity"
-    };
-    private static final String[] GAME_TOGGLE = {
-            "spoofAdvanced", "GPU and CPU presets", "Apply each app's GPU and SoC presets below"
-    };
-    // Rule keys owned by each page; the other page's keys are preserved on save.
-    private static final String[] PROFILE_KEYS = { "profile", "props", "tensor" };
-    private static final String[] GAME_KEYS = { "gpu", "cpu" };
 
     private static final String KEY_USB_DEBUG = "persist.sys.nischaydebug";
     private static final String[] USB_DEBUG_TOGGLE = {
             KEY_USB_DEBUG, "USB debugging", "Applies live"
     };
-    private static final String[] DEBUG_TOGGLE = {
-            "DEBUG", "Debug logging", "Verbose hook logs in logcat"
-    };
-
-    private static final String[] PIXEL_MODEL_IDS = {
-            "kodiak", "mustang", "tangorpro", "husky"
-    };
-    private static final String[] PIXEL_MODEL_LABELS = {
-            "Pixel 11 Pro XL (kodiak)",
-            "Pixel 10 Pro XL (mustang)",
-            "Pixel Tablet (tangorpro)",
-            "Pixel 8 Pro (husky)"
-    };
-
-    private static final String[] GAME_PROFILE_IDS = {
-            "", "PXL11PXL", "PXL10PXL", "PXL", "OP13_GL", "OP13", "OP12", "OP8P5G", "BS4C", "F5",
-            "GZF5", "HMV2R", "LY700", "LY70023", "MI11TP", "MI13", "MI13P", "MI14P", "RM9P", "RM10P",
-            "RM15P5G", "RMX14", "RMP35G", "ROG6DU", "ROG8P", "ROG9P", "S25U"
-    };
-    // Parallel to GAME_PROFILE_IDS (names from AppSpoofCatalog).
-    private static final String[] GAME_PROFILE_LABELS = {
-            "None", "Pixel 11 Pro XL", "Pixel 10 Pro XL", "Pixel XL", "OnePlus 13 (Global)",
-            "OnePlus 13 (China)", "OnePlus 12", "OnePlus 8 Pro 5G", "Black Shark 4", "POCO F5",
-            "Galaxy Z Fold 5", "Honor Magic V2 RSR", "Lenovo Legion Y700", "Lenovo Legion Y700 (2023)",
-            "Xiaomi 11T Pro", "Xiaomi 13", "Xiaomi 13 Pro", "Xiaomi 14 Pro", "RedMagic 9 Pro",
-            "RedMagic 10 Pro", "Realme 15 Pro 5G", "Realme 14", "Realme P3 5G",
-            "ROG Phone 6D Ultimate", "ROG Phone 8 Pro", "ROG Phone 9 Pro", "Galaxy S25 Ultra"
-    };
-    private static final String[] GPU_PRESET_IDS = {
-            "", "adreno830", "adreno840", "adreno750", "adreno740", "adreno730", "adreno720",
-            "mali_g925", "mali_g920", "mali_g720", "mali_g715", "maleoon920", "maleoon910",
-            "apple_a18pro"
-    };
-    private static final String[] CPU_PRESET_IDS = {
-            "", "sd8elite", "sd8gen3", "dimensity9400", "kirin9020", "kirin9030pro"
-    };
-
-    private static final String[][] HMA_PRESET_META = {
-            { "detector_apps", "Detectors", "Root, Magisk, Applist & Integrity detectors" },
-            { "root_apps", "Root apps", "Managers, KSU/APatch & superuser utilities" },
-            { "xposed", "Xposed & PifManager", "Xposed modules & HMA/PIF tools" },
-            { "sus_apps", "Suspicious apps", "Termux, file managers & testkey tools" },
-            { "shizuku_dhizuku", "Shizuku / Dhizuku", "Shizuku, Dhizuku & provider apps" },
-            { "custom_rom", "Custom ROM", "LineageOS / EvoX / overlay packages" },
-            { "accessibility_apps", "Accessibility apps", "Apps binding Accessibility Services" }
-    };
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Map<String, Switch> switches = new LinkedHashMap<>();
+    private Switch usbDebugSwitch;
     private final List<View> pages = new ArrayList<>();
-    private final ExecutorService iconExecutor = Executors.newSingleThreadExecutor();
-    private final Map<String, Drawable> iconCache = new HashMap<>();
-    private final Set<String> iconPending = new HashSet<>();
-    private final List<AppEntry> profileVisible = new ArrayList<>();
-    private JSONObject appRules = new JSONObject();
-    private volatile List<AppEntry> installedApps;
     private ListView profileListView;
-    private BaseAdapter profileAdapter;
-    private EditText profileSearch;
-    private CheckBox profileSysToggle;
     private final ImageView[] tabIcons = new ImageView[TAB_LABELS.length];
     private final TextView[] tabLabels = new TextView[TAB_LABELS.length];
 
@@ -231,33 +126,14 @@ public final class MainActivity extends Activity {
     private int currentTab = 0;
     private int busy;
     private Insets insets;
-    private String currentPropText = "";
-    private JSONObject hmaConfig = new JSONObject();
-    private JSONObject hmaPresets = new JSONObject();
-    private boolean syncingHmaSwitch;
     private boolean syncingSwitches;
-    /** Switch saves still on the executor; a status reload must not overwrite those flips meanwhile. */
-    private int pendingSwitchSaves;
     private LinearLayout thermalTiles;
 
-    private View statusDot;
-    private TextView headline;
-    private TextView statusText;
     private ProgressBar progress;
-    private TextView modelSummary;
-    private TextView rkpStatusSummary;
-    private String pendingExportXml;
-    private LinearLayout gameList;
     private LinearLayout thermalList;
     private LinearLayout touchList;
     private TextView touchHalSub;
     private TextView thermalStatusSub;
-    private LinearLayout hmaList;
-    private Switch hmaMasterSwitch;
-    private Switch hmaDetailLogSwitch;
-    private TextView hmaStatusSub;
-    private TextView hmaPresetSummary;
-    private TextView hmaTemplateSummary;
     private LinearLayout bottom;
     private HorizontalScrollView navScroll;
     private View navPill;
@@ -302,9 +178,7 @@ public final class MainActivity extends Activity {
      * theme flips (configChanges="uiMode"), so the window, its wallpaper and its blur are never torn down.
      */
     private void buildUi() {
-        switches.clear();
         pages.clear();
-        profileVisible.clear();
         final FrameLayout root = new FrameLayout(this);
         rootView = root;
         if (wallBitmap != null) {
@@ -327,11 +201,11 @@ public final class MainActivity extends Activity {
         buildMonitorPage(page(root, "Monitor", null));
         buildBatteryPage(page(root, "Battery", null));
 
-        // 2. Thermal, with the one system switch kept from the old Features page
+        // 2. Thermal, with the USB debugging switch on top
         LinearLayout thermalPage = page(root, "Thermal", null);
         LinearLayout sysToggles = card(thermalPage);
         Switch usbDebugSw = toggle(sysToggles, USB_DEBUG_TOGGLE[1], USB_DEBUG_TOGGLE[2]);
-        switches.put(USB_DEBUG_TOGGLE[0], usbDebugSw);
+        usbDebugSwitch = usbDebugSw;
         usbDebugSw.setOnCheckedChangeListener((btn, checked) -> {
             if (!syncingSwitches) {
                 saveUsbDebugToggle(usbDebugSw, checked);
@@ -339,17 +213,15 @@ public final class MainActivity extends Activity {
         });
         buildThermalPage(thermalPage);
 
-        // 8. Game touch (Xiaomi touchfeature, NotGameTurbo port)
+        // 3. Game touch (Xiaomi touchfeature, NotGameTurbo port)
         buildTouchPage(page(root, "Game touch", null));
 
-        // 8. About
-        buildIntegrityPage(page(root, "Integrity", null));
+        // 4. About
         buildAbout(page(root, "About", null));
 
         // Floating glass bottom bar
         bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-
 
         navScroll = new HorizontalScrollView(this);
         navScroll.setBackground(glass(0.11f, 0.08f, 28)); // same frosted glass as the cards
@@ -575,25 +447,6 @@ public final class MainActivity extends Activity {
             monitorTicks = 0;
             mainHandler.post(monitorTick);
         }
-    }
-
-    /** Card header: small label, big value on the left; a detail line bottom-right. Returns {big, sub}. */
-    private TextView[] statHeader(LinearLayout card, String label) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.BOTTOM);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(text(label, 13.0f, cOnSurfaceVar, true));
-        TextView big = text("–", 34.0f, cOnSurface, false);
-        bold(big);
-        col.addView(big);
-        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        TextView sub = text("", 13.0f, cOnSurfaceVar, false);
-        sub.setGravity(Gravity.END);
-        sub.setPadding(0, 0, 0, dp(8));
-        row.addView(sub);
-        card.addView(row);
-        return new TextView[] { big, sub };
     }
 
     private LinearLayout statCard(LinearLayout page) {
@@ -917,272 +770,10 @@ public final class MainActivity extends Activity {
         thermalTiles.setPadding(dp(12), dp(12), dp(12), dp(12));
         renderProfileTiles();
 
-
         section(page, "Per-app scenes");
         thermalList = card(page);
         renderThermalApps();
         refreshThermalStatus();
-    }
-
-    // --- Integrity: the controls of a Yasvara-patched framework (Yasvara.java, SPOOF_CATALOG.md) ---
-
-    private TextView integritySvcSub, integrityKeyboxSub, integrityPatchSub, integrityRkpSub, integrityModeSub,
-            integrityHideSub;
-    private LinearLayout integrityApps;
-    private static final String[] SPOOF_MODES = { "Default", "Full identity", "Model only" };
-
-    private void buildIntegrityPage(LinearLayout page) {
-        section(page, "Status");
-        LinearLayout st = card(page);
-        integritySvcSub = row(st, R.drawable.ic_tab_shield, "Integrity service", "Checking…", cOnSurface,
-                v -> refreshIntegrity());
-        integrityKeyboxSub = row(st, R.drawable.ic_key, "Keybox", "Checking…", cOnSurface, v -> keyboxActions());
-
-        section(page, "Play Integrity");
-        LinearLayout pi = card(page);
-        secureToggle(pi, "Play Integrity fix", "Report the spoofed build to Play Services", Yasvara.PIF_ENABLED, 0);
-        row(pi, R.drawable.ic_edit, "PIF config", "Paste or import pif.json", cOnSurface,
-                v -> editSecure("PIF config", "pif.json", Yasvara.PIF_CONFIG, "", true, REQ_PICK_PIF_PROP));
-        secureToggle(pi, "Keystore spoof", "Answer attestation with the keybox", Yasvara.TRICKY_ENABLED, 1);
-        row(pi, R.drawable.ic_group, "Keystore apps", "Apps that get the spoofed attestation", cOnSurface,
-                v -> editSecure("Keystore apps", "One package per line", Yasvara.TRICKY_TARGETS,
-                        Yasvara.DEFAULT_TARGETS, true, 0));
-        integrityPatchSub = row(pi, R.drawable.ic_restore, "Security patch", "", cOnSurface,
-                v -> editSecure("Security patch", "2025-06-01", Yasvara.PATCH_OVERRIDE, "", false, 0));
-        integrityRkpSub = row(pi, R.drawable.ic_cloud, "RKP manufacturer", "", cOnSurface,
-                v -> editSecure("RKP manufacturer", "Google", Yasvara.RKP_MANUFACTURER, "", false, 0));
-        integrityHideSub = row(pi, R.drawable.ic_tab_hide, "Hidden from Play Services", "", cOnSurface,
-                v -> showHiddenApps());
-
-        section(page, "Device spoof");
-        LinearLayout ds = card(page);
-        integrityModeSub = row(ds, R.drawable.ic_tab_device, "Spoof mode", "", cOnSurface, null);
-        ((View) integrityModeSub.getParent().getParent()).setOnClickListener(v -> showGlass(new AlertDialog.Builder(this)
-                .setTitle("Spoof mode")
-                .setSingleChoiceItems(SPOOF_MODES, spoofMode(), (d, w) -> {
-                    d.dismiss();
-                    saveSecure(Yasvara.SPOOF_MODE, String.valueOf(w), false, "Spoof mode: " + SPOOF_MODES[w], null);
-                })));
-        secureToggle(ds, "Google Photos", "Unlimited backup as a Pixel XL", Yasvara.PHOTOS_SPOOF, 1);
-        secureToggle(ds, "Snapchat", "Report a Pixel XL to Snapchat", Yasvara.SNAP_SPOOF, 1);
-
-        section(page, "Per-app device");
-        integrityApps = card(page);
-        renderIntegrityApps();
-
-        section(page, "Actions");
-        LinearLayout act = card(page);
-        row(act, R.drawable.ic_power, "Restart Google services", "Play Services, Play Store, GSF", cOnSurface,
-                v -> integrityCall("Google services restarted", () -> Yasvara.restart(Yasvara.GOOGLE)));
-        row(act, R.drawable.ic_delete, "Clear integrity cache", "Forget cached verdicts and tokens", cOnSurface,
-                v -> integrityCall("Integrity cache cleared", Yasvara::purgeCache));
-        refreshIntegrity();
-    }
-
-    private int spoofMode() {
-        return Math.max(0, Math.min(2, Yasvara.getInt(getContentResolver(), Yasvara.SPOOF_MODE, 0)));
-    }
-
-    private void refreshIntegrity() {
-        work(() -> {
-            boolean up = Yasvara.service() != null;
-            String kb;
-            try {
-                kb = up ? (TextUtils.isEmpty(Yasvara.keyboxInfo()) ? "None imported" : "Imported") : "Service not found";
-            } catch (Throwable t) {
-                kb = "Unreadable: " + t.getMessage();
-            }
-            String keybox = kb;
-            mainHandler.post(() -> {
-                if (integritySvcSub == null) return;
-                integritySvcSub.setText(up ? "Running" : "Not found: needs the patched framework");
-                integritySvcSub.setTextColor(up ? cOnSurfaceVar : cError);
-                integrityKeyboxSub.setText(keybox + " · tap to import or clear");
-                ContentResolver cr = getContentResolver();
-                integrityPatchSub.setText(noneOr(Yasvara.getString(cr, Yasvara.PATCH_OVERRIDE, ""), "Device's own"));
-                integrityRkpSub.setText(noneOr(Yasvara.getString(cr, Yasvara.RKP_MANUFACTURER, ""), "Device's own"));
-                integrityModeSub.setText(SPOOF_MODES[spoofMode()]);
-                boolean hiding = Yasvara.getInt(cr, Yasvara.PIF_ENABLED, 0) == 1
-                        || Yasvara.getInt(cr, Yasvara.TRICKY_ENABLED, 1) == 1;
-                integrityHideSub.setText(hiding ? "On: your apps are hidden from Google" : "Off: turn on integrity above");
-                integrityHideSub.setTextColor(hiding ? cOnSurfaceVar : cError);
-            });
-        });
-    }
-
-    private static String noneOr(String v, String none) {
-        return TextUtils.isEmpty(v) ? none : v;
-    }
-
-    private interface Op { void run() throws Exception; }
-
-    /** A call to the integrity service off the main thread, then a toast and a status refresh. */
-    private void integrityCall(String okMsg, Op op) {
-        work(() -> {
-            String msg = okMsg;
-            try {
-                op.run();
-            } catch (Throwable t) {
-                msg = "Failed: " + t.getMessage();
-            }
-            String m = msg;
-            mainHandler.post(() -> { toast(m); refreshIntegrity(); });
-        });
-    }
-
-    /** Writes one Settings.Secure key (empty = back to the framework's default), restarting Google if asked. */
-    private void saveSecure(String key, String value, boolean restartGoogle, String okMsg, Runnable onFail) {
-        work(() -> {
-            String msg = okMsg;
-            boolean ok = true;
-            try {
-                Yasvara.put(getContentResolver(), key, value.isEmpty() ? null : value);
-                if (restartGoogle && Yasvara.service() != null) Yasvara.restart(Yasvara.GOOGLE);
-            } catch (Throwable t) {
-                ok = false;
-                msg = "Not saved: " + t.getMessage();
-            }
-            String m = msg;
-            boolean saved = ok;
-            mainHandler.post(() -> {
-                toast(m);
-                if (!saved && onFail != null) onFail.run();
-                refreshIntegrity();
-            });
-        });
-    }
-
-    /** A switch bound to an int Settings.Secure key; Play Services is restarted so the change applies now. */
-    private void secureToggle(LinearLayout parent, String title, String sub, String key, int def) {
-        Switch sw = toggle(parent, title, sub);
-        sw.setChecked(Yasvara.getInt(getContentResolver(), key, def) == 1);
-        final boolean[] quiet = { false };
-        sw.setOnCheckedChangeListener((b, on) -> {
-            if (quiet[0]) return;
-            saveSecure(key, on ? "1" : "0", true, title + (on ? " on" : " off"),
-                    () -> { quiet[0] = true; sw.setChecked(!on); quiet[0] = false; });
-        });
-    }
-
-    private void editSecure(String title, String hint, String key, String def, boolean multiline, int importReq) {
-        EditText et = field(hint, Yasvara.getString(getContentResolver(), key, def));
-        if (multiline) {
-            et.setSingleLine(false);
-            et.setMinLines(4);
-            et.setMaxLines(12);
-            et.setGravity(Gravity.TOP);
-            et.setTypeface(Typeface.MONOSPACE);
-            et.setTextSize(13.0f);
-        }
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(sheetTitle(title));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(20), 0, dp(20), dp(8));
-        body.addView(et, lp);
-        final Dialog[] dlg = new Dialog[1];
-        if (importReq != 0) {
-            Button imp = textButton("Import file", cPrimary, v -> { dlg[0].dismiss(); pickFile(importReq); });
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ilp.leftMargin = dp(12);
-            body.addView(imp, ilp);
-        }
-        body.addView(sheetActionBar(false, null, () -> dlg[0].dismiss(), () -> {
-            dlg[0].dismiss();
-            saveSecure(key, et.getText().toString().trim(), true, title + " saved", null);
-        }));
-        dlg[0] = sheet(body);
-    }
-
-    private void keyboxActions() {
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("Keybox")
-                .setItems(new String[] { "Import keybox.xml", "Clear keybox" }, (d, w) -> {
-                    if (w == 0) pickFile(REQ_PICK_KEYBOX);
-                    else confirm("Clear keybox?", "Attestation falls back to the phone's own key.", "Clear",
-                            () -> integrityCall("Keybox cleared", Yasvara::clearKeybox));
-                }));
-    }
-
-    /**
-     * How the Yasvara framework hides apps: when Play Integrity fix or Keystore spoof is on, filterInstalledPackages
-     * returns only system apps to a Play Services / Store / GSF caller, so Google can't enumerate your user apps.
-     * It's automatic and covers every user-installed app (Yasvara has no per-app list), so this just shows what's
-     * covered. Yasvara's own per-app manager lives in the separate org.yasvara.laras app, not in these files.
-     */
-    private void showHiddenApps() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.addView(sheetTitle("Hidden from Play Services"));
-        TextView intro = text("With Play Integrity fix or Keystore spoof on, Play Services, Play Store and GSF "
-                + "can't see any of your installed apps — the framework shows them only system apps. "
-                + "It covers every user app automatically; there is no list to pick.", 14.0f, cOnSurfaceVar, false);
-        intro.setPadding(dp(20), 0, dp(20), dp(12));
-        body.addView(intro);
-        boolean on = Yasvara.getInt(getContentResolver(), Yasvara.PIF_ENABLED, 0) == 1
-                || Yasvara.getInt(getContentResolver(), Yasvara.TRICKY_ENABLED, 1) == 1;
-        section(body, on ? "Covered now" : "Would be covered");
-        LinearLayout list = card(body);
-        row(list, R.drawable.ic_search, "Counting apps…", "", cOnSurfaceVar, null);
-        final Dialog dlg = sheet(wrapScroll(body));
-        work(() -> {
-            List<AppEntry> apps = loadInstalledApps();
-            List<AppEntry> user = new ArrayList<>();
-            for (AppEntry e : apps) if (!e.system) user.add(e);
-            PackageManager pm = getPackageManager();
-            mainHandler.post(() -> {
-                list.removeAllViews();
-                groupLabel(list, user.size() + " user apps");
-                for (AppEntry e : user) {
-                    Drawable ic = null;
-                    try { ic = pm.getApplicationInfo(e.packageName, 0).loadIcon(pm); } catch (Exception ignored) {}
-                    row(list, ic, e.label, e.packageName, cOnSurface, null);
-                }
-            });
-        });
-    }
-
-    private ScrollView wrapScroll(View content) {
-        ScrollView sv = new ScrollView(this);
-        sv.addView(content);
-        return sv;
-    }
-
-    private void renderIntegrityApps() {
-        ContentResolver cr = getContentResolver();
-        JSONObject map = Yasvara.appMap(cr);
-        renderAppList(integrityApps, Yasvara.mappedApps(cr), "Add app", "Show one app another device",
-                pkg -> "As " + Yasvara.profileName(map.optString(pkg)), this::showDeviceEditor);
-    }
-
-    private void showDeviceEditor(String pkg, String appLabel, Drawable appIcon) {
-        String cur = Yasvara.appMap(getContentResolver()).optString(pkg, "");
-        final String[] sel = { cur.isEmpty() ? Yasvara.PROFILE_IDS[0] : cur };
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        section(body, "Device");
-        TextView sub = row(body, R.drawable.ic_tab_device, "Report as", Yasvara.profileName(sel[0]), cOnSurface, null);
-        ((View) sub.getParent().getParent()).setOnClickListener(
-                v -> choose("Report as", Yasvara.PROFILE_IDS, Yasvara.PROFILE_NAMES, sel, sub));
-        appSheet(pkg, appLabel, appIcon, !cur.isEmpty(), body,
-                () -> assignDevice(pkg, null), () -> assignDevice(pkg, sel[0]));
-    }
-
-    /** The framework reads the map when the app starts, so the app is restarted to pick it up now. */
-    private void assignDevice(String pkg, String profileId) {
-        work(() -> {
-            String msg = profileId == null ? "Removed" : "Reports as " + Yasvara.profileName(profileId);
-            try {
-                Yasvara.assign(getContentResolver(), pkg, profileId);
-                if (Yasvara.service() != null) Yasvara.restart(pkg);
-            } catch (Throwable t) {
-                msg = "Not saved: " + t.getMessage();
-            }
-            String m = msg;
-            mainHandler.post(() -> { toast(m); renderIntegrityApps(); });
-        });
     }
 
     private void buildTouchPage(LinearLayout page) {
@@ -1208,12 +799,6 @@ public final class MainActivity extends Activity {
         section(page, "Your games");
         touchList = card(page);
         renderTouchApps();
-    }
-
-    private static String thermalProfileLabel(String p) {
-        int i = Arrays.asList(ThermalConfig.PROFILE_IDS).indexOf(p);
-        return i >= 0 ? ThermalConfig.PROFILE_LABELS[i]
-                : "Fixed sconfig " + ThermalConfig.sconfigLabel(Integer.parseInt(p.substring("sconfig:".length())));
     }
 
     static final String[] TILE_LABELS = {"Auto", "Balanced", "Performance", "Battery", "No limits", "Gaming"};
@@ -1776,7 +1361,6 @@ public final class MainActivity extends Activity {
         appTitle.setPadding(0, dp(18), 0, dp(6));
         hero.addView(appTitle);
 
-
         String ver;
         long code;
         try {
@@ -2029,34 +1613,6 @@ public final class MainActivity extends Activity {
         return subTv;
     }
 
-    private void switchRow(LinearLayout parent, String[] def) {
-        Switch sw = toggle(parent, def[1], def[2]);
-        switches.put(def[0], sw);
-        sw.setOnCheckedChangeListener((b, on) -> {
-            if (!syncingSwitches) persistSwitches();
-        });
-    }
-
-    /** Saves every switch to pif.prop right away (no GMS restart), so a flip survives reloads and restarts. */
-    private void persistSwitches() {
-        currentPropText = applySwitchesToProp(currentPropText);
-        final String text = currentPropText;
-        pendingSwitchSaves++;
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(text);
-            mainHandler.post(() -> {
-                pendingSwitchSaves--;
-                if (!res.ok) {
-                    toast(res.message);
-                    refreshStatus(); // show what is really stored
-                } else if (pendingSwitchSaves == 0) {
-                    // no Save button: the last flip of a burst restarts GMS / Play Store so the change applies
-                    work(PifServiceClient::restartTargets);
-                }
-            });
-        });
-    }
-
     private Switch toggle(LinearLayout parent, String title, String subtitle) {
         SpannableString label = new SpannableString(title + "\n" + subtitle);
         int split = title.length() + 1;
@@ -2106,12 +1662,6 @@ public final class MainActivity extends Activity {
         return d;
     }
 
-    private Drawable withAlphaDrawable(Drawable d, float a) {
-        Drawable m = d.getConstantState().newDrawable().mutate();
-        m.setAlpha(Math.round(a * 255));
-        return m;
-    }
-
     /** Pressed views shrink a little and spring back: the tap is felt before anything else happens. */
     private android.animation.StateListAnimator pressScale(float scale) {
         android.animation.StateListAnimator sla = new android.animation.StateListAnimator();
@@ -2154,31 +1704,6 @@ public final class MainActivity extends Activity {
         return box;
     }
 
-    private void setHeadline(int dotColor, String title) {
-        GradientDrawable dot = new GradientDrawable();
-        dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(dotColor);
-        statusDot.setBackground(dot);
-        headline.setText(title);
-    }
-
-    private void bindHeadline(PifServiceClient.Status st) {
-        boolean keyboxPaused = "false".equalsIgnoreCase(parsePropLines(currentPropText).get("spoofKeybox"));
-        if (!st.ok) {
-            setHeadline(cError, "Service offline");
-        } else if (!st.hasKeybox) {
-            setHeadline(cTertiary, "Device integrity");
-        } else if (keyboxPaused) {
-            setHeadline(cTertiary, "Keybox paused");
-        } else if (!st.hasEc) {
-            setHeadline(cTertiary, "Keybox incomplete");
-        } else if (st.keyboxDesc != null && st.keyboxDesc.contains("Software Keybox")) {
-            setHeadline(cTertiary, "Software keybox");
-        } else {
-            setHeadline(cSuccess, "Strong ready");
-        }
-    }
-
     private void work(final Runnable task) {
         busy++;
         if (progress != null) progress.setVisibility(View.VISIBLE); // the spinner lived on the old Home page
@@ -2195,25 +1720,6 @@ public final class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private void applied(boolean ok, String message) {
-        toast(message); // no "soft reboot now?" prompt: Soft reboot has its own row
-    }
-
-    private void softReboot() {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.softReboot();
-            mainHandler.post(() -> toast(res.message));
-        });
-    }
-
-    private void confirm(String title, String message, String positiveLabel, Runnable onConfirm) {
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton(positiveLabel, (d, w) -> onConfirm.run())
-                .setNegativeButton("Cancel", null));
     }
 
     private void showGlass(AlertDialog.Builder builder) {
@@ -2233,34 +1739,15 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static String modelLabel(String id) {
-        int idx = Arrays.asList(PIXEL_MODEL_IDS).indexOf(id);
-        return idx >= 0 ? PIXEL_MODEL_LABELS[idx] : (id == null ? "Not set" : id);
-    }
-
     private void refreshAll() {
-        syncSwitchesFromProp(""); // only USB debugging is left: it reads the live prop
-    }
-
-    private void refreshStatus() {
-        work(() -> {
-            final PifServiceClient.Status st = PifServiceClient.getStatus();
-            final String bundled = loadBundledPifProp();
-            final PifServiceClient.OpResult hmaRes = PifServiceClient.getHmaConfigResult();
-            mainHandler.post(() -> bindStatusUi(st, bundled, hmaRes));
-        });
-    }
-
-    private void bindStatusUi(PifServiceClient.Status st, String fallbackProp,
-            PifServiceClient.OpResult hmaRes) {
-        currentPropText = (st.ok && !st.propText.isEmpty()) ? st.propText : fallbackProp;
-        syncSwitchesFromProp(currentPropText);
-    }
-
-    /** Home shows the keybox in one line; the full root warning lives in Integrity > Check revocation. */
-    private static String shortKeybox(String desc) {
-        int warn = desc.indexOf(" · ⚠");
-        return warn > 0 ? desc.substring(0, warn) + " ⚠" : desc;
+        String val = getSystemProp(KEY_USB_DEBUG, "");
+        if (TextUtils.isEmpty(val)) val = readAdbEnabledProp();
+        syncingSwitches = true;
+        try {
+            usbDebugSwitch.setChecked("true".equalsIgnoreCase(val) || "1".equals(val));
+        } finally {
+            syncingSwitches = false;
+        }
     }
 
     private static String getSystemProp(String key, String def) {
@@ -2282,30 +1769,6 @@ public final class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         return "";
-    }
-
-    private void syncSwitchesFromProp(String propText) {
-        if (pendingSwitchSaves > 0) {
-            return; // the user's newer flips are still being written
-        }
-        syncingSwitches = true;
-        try {
-            Map<String, String> props = parsePropLines(propText);
-            for (Map.Entry<String, Switch> e : switches.entrySet()) {
-                String val = props.get(e.getKey());
-                if (KEY_USB_DEBUG.equals(e.getKey())) {
-                    String live = getSystemProp(KEY_USB_DEBUG, "");
-                    if (!TextUtils.isEmpty(live)) {
-                        val = live;
-                    } else if (TextUtils.isEmpty(val)) {
-                        val = readAdbEnabledProp();
-                    }
-                }
-                e.getValue().setChecked("true".equalsIgnoreCase(val) || "1".equals(val));
-            }
-        } finally {
-            syncingSwitches = false;
-        }
     }
 
     // Stock services.jar has no PIF service: set the init prop directly. pif_init_props.rc reacts to it
@@ -2343,535 +1806,14 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private String applySwitchesToProp(String propText) {
-        Map<String, String> props = parsePropLines(propText);
-        for (Map.Entry<String, Switch> e : switches.entrySet()) {
-            boolean checked = e.getValue().isChecked();
-            if (KEY_USB_DEBUG.equals(e.getKey())) {
-                props.put(e.getKey(), checked ? "1" : "0");
-            } else {
-                props.put(e.getKey(), checked ? "true" : "false");
-            }
-        }
-        return serializePropMap(props);
-    }
-
-    private static String serializePropMap(Map<String, String> map) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, String> e : map.entrySet()) {
-            sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
-        }
-        return sb.toString();
-    }
-
-    private static Map<String, String> parsePropLines(String text) {
-        Map<String, String> out = new LinkedHashMap<>();
-        if (text != null) {
-            for (String raw : text.split("\\r?\\n")) {
-                int c = raw.indexOf('#');
-                String line = (c >= 0 ? raw.substring(0, c) : raw).trim();
-                int eq = line.indexOf('=');
-                if (eq > 0) {
-                    out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
-                }
-            }
-        }
-        return out;
-    }
-
-    private static JSONObject parseJsonSafe(String raw) {
-        try {
-            return (raw != null && !raw.trim().isEmpty()) ? new JSONObject(raw) : new JSONObject();
-        } catch (Throwable t) {
-            return new JSONObject();
-        }
-    }
-
-    private void pickDeviceAndFetch() {
-        toast("Fetching Pixel Canary device list...");
-        work(() -> {
-            try {
-                final List<CanaryFetcher.DeviceInfo> devices = CanaryFetcher.fetchAvailableDevices();
-                final String[] labels = new String[devices.size()];
-                for (int i = 0; i < devices.size(); i++) {
-                    labels[i] = devices.get(i).toString();
-                }
-                mainHandler.post(() -> showGlass(new AlertDialog.Builder(this)
-                        .setTitle("Choose Canary device")
-                        .setItems(labels, (d, which) -> fetchCanary(devices.get(which)))
-                        .setNegativeButton("Cancel", null)));
-            } catch (Throwable t) {
-                mainHandler.post(() -> toast("Device fetch failed: " + t.getMessage()));
-            }
-        });
-    }
-
-    private void fetchCanary(final CanaryFetcher.DeviceInfo device) {
-        toast("Fetching Canary fingerprint...");
-        final String baseProps = applySwitchesToProp(currentPropText);
-        work(() -> {
-            try {
-                String updated = CanaryFetcher.fetchCanaryProp(device, baseProps);
-                final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(updated);
-                if (res.ok) {
-                    PifServiceClient.restartTargets();
-                }
-                mainHandler.post(() -> {
-                    applied(res.ok, res.ok ? "Updated pif.prop & restarted GMS" : res.message);
-                    refreshStatus();
-                });
-            } catch (Throwable t) {
-                mainHandler.post(() -> toast("Fetch failed: " + t.getMessage()));
-            }
-        });
-    }
-
-    private void showEditPifDialog() {
-        final EditText editor = new EditText(this);
-        editor.setTypeface(Typeface.MONOSPACE);
-        editor.setTextSize(12.0f);
-        String text = (currentPropText == null || currentPropText.isEmpty())
-                ? loadBundledPifProp()
-                : currentPropText;
-        editor.setText(text);
-        editor.setMinLines(10);
-        int pad = dp(12);
-        editor.setPadding(pad, pad, pad, pad);
-
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("Edit pif.prop")
-                .setView(editor)
-                .setPositiveButton("Save and restart",
-                        (d, w) -> savePifAndRestart(editor.getText().toString(),
-                                "Saved edited pif.prop & restarted GMS"))
-                .setNegativeButton("Cancel", null));
-    }
-
-    private void resetPifToApkDefault() {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.clearPifConfig();
-            if (res.ok) {
-                PifServiceClient.restartTargets();
-            }
-            mainHandler.post(() -> {
-                applied(res.ok, res.message);
-                refreshStatus();
-            });
-        });
-    }
-
-    private void pickFile(int requestCode) {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        startActivityForResult(intent, requestCode);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
-            return;
-        }
-        final Uri uri = data.getData();
-        if (requestCode == REQ_PICK_KEYBOX) {
-            integrityCall("Keybox imported", () -> Yasvara.setKeybox(readUriText(uri)));
-        } else if (requestCode == REQ_PICK_PIF_PROP) {
-            work(() -> {
-                try {
-                    String text = readUriText(uri).trim();
-                    mainHandler.post(() -> saveSecure(Yasvara.PIF_CONFIG, text, true, "PIF config imported", null));
-                } catch (Throwable t) {
-                    mainHandler.post(() -> toast("Import failed: " + t.getMessage()));
-                }
-            });
-        } else if (requestCode == REQ_EXPORT_KEYBOX) {
-            final String xmlToSave = pendingExportXml;
-            pendingExportXml = null;
-            if (TextUtils.isEmpty(xmlToSave)) {
-                toast("Nothing to export");
-                return;
-            }
-            work(() -> {
-                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                    if (os == null) {
-                        throw new IllegalStateException("Unable to open destination file");
-                    }
-                    os.write(xmlToSave.getBytes(StandardCharsets.UTF_8));
-                    os.flush();
-                    mainHandler.post(() -> toast("Exported keybox.xml"));
-                } catch (Throwable t) {
-                    mainHandler.post(() -> toast("Export failed: " + t.getMessage()));
-                }
-            });
-        }
-    }
-
-    private String readUriText(Uri uri) throws Exception {
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
-            if (is == null) {
-                return "";
-            }
-            return readStreamText(is);
-        }
-    }
-
-    private String loadBundledPifProp() {
-        try (InputStream is = getAssets().open("pif.prop")) {
-            return readStreamText(is);
-        } catch (Throwable t) {
-            return "";
-        }
-    }
-
-    private static String readStreamText(InputStream is) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-        }
-        return sb.toString();
-    }
-
-    private void clearKeybox() {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.clearKeybox();
-            if (res.ok) {
-                PifServiceClient.restartTargets();
-            }
-            mainHandler.post(() -> {
-                applied(res.ok, res.message);
-                refreshStatus();
-            });
-        });
-    }
-
-    private void generateSoftwareKeybox() {
-        toast("Generating EC + RSA keybox...");
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.generateSoftwareKeybox();
-            if (res.ok) {
-                PifServiceClient.restartTargets();
-            }
-            mainHandler.post(() -> {
-                applied(res.ok, res.ok ? ("Generated keybox: " + res.message) : res.message);
-                refreshStatus();
-            });
-        });
-    }
-
-    private void startExportKeybox() {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.exportKeybox();
-            mainHandler.post(() -> {
-                if (!res.ok || TextUtils.isEmpty(res.message)) {
-                    toast(res.message != null && !res.message.isEmpty()
-                            ? res.message
-                            : "No active keybox to export");
-                    return;
-                }
-                pendingExportXml = res.message;
-                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/xml");
-                intent.putExtra(Intent.EXTRA_TITLE, "keybox.xml");
-                startActivityForResult(intent, REQ_EXPORT_KEYBOX);
-            });
-        });
-    }
-
-    private void inspectKeyboxAndCrl() {
-        toast("Checking keybox & Google CRL...");
-        work(() -> {
-            final PifServiceClient.OpResult detRes = PifServiceClient.getKeyboxDetails();
-            if (!detRes.ok) {
-                mainHandler.post(() -> toast("Keybox details failed: " + detRes.message));
-                return;
-            }
-            JSONObject details = parseJsonSafe(detRes.message);
-            if (!details.optBoolean("hasKeybox", false)) {
-                mainHandler.post(() -> showGlass(new AlertDialog.Builder(this)
-                        .setTitle("Keybox inspector")
-                        .setMessage(
-                                "No active keybox is loaded.\n\nImport a Google-signed keybox.xml for Strong Integrity, or generate a software keybox for broken-TEE fallback.")
-                        .setPositiveButton("OK", null)));
-                return;
-            }
-            List<String> serials = new ArrayList<>();
-            JSONArray sArr = details.optJSONArray("serials");
-            if (sArr != null) {
-                for (int i = 0; i < sArr.length(); i++) {
-                    String s = sArr.optString(i, "");
-                    if (!s.isEmpty())
-                        serials.add(s);
-                }
-            }
-            final AttestationCrlChecker.CheckResult crl = AttestationCrlChecker.checkSerials(serials);
-
-            StringBuilder sb = new StringBuilder();
-            sb.append("Summary: ").append(details.optString("summary", "?")).append("\n");
-            sb.append("Root: ").append(details.optString("rootLabel", "?")).append("\n\n");
-            appendKeyEntryReport(sb, "ECDSA", details.optJSONObject("ec"));
-            appendKeyEntryReport(sb, "RSA", details.optJSONObject("rsa"));
-            sb.append("Google Attestation CRL:\n");
-            if (!crl.ok) {
-                sb.append("  Could not reach Google CRL (").append(crl.error).append(")\n");
-            } else {
-                sb.append("  Verdict: ").append(crl.anyRevoked ? "REVOKED / SUSPENDED" : "UNREVOKED")
-                        .append(" (checked against ").append(crl.totalCrlEntries).append(" CRL entries)\n");
-                for (Map.Entry<String, String> e : crl.serialStatuses.entrySet()) {
-                    sb.append("  · ").append(e.getKey()).append(" -> ").append(e.getValue()).append("\n");
-                }
-            }
-            final String report = sb.toString().trim();
-            mainHandler.post(() -> showGlass(new AlertDialog.Builder(this)
-                    .setTitle("Keybox & CRL status")
-                    .setMessage(report)
-                    .setPositiveButton("OK", null)));
-        });
-    }
-
-    private static void appendKeyEntryReport(StringBuilder sb, String label, JSONObject j) {
-        if (j == null) {
-            sb.append(label).append(": missing\n\n");
-            return;
-        }
-        sb.append(label).append(" (").append(j.optInt("bits", 0)).append("-bit, ")
-                .append(j.optInt("chainLength", 0)).append(" certs):\n");
-        sb.append("  Key-cert match: ").append(j.optBoolean("keyMatchesCert") ? "OK" : "MISMATCH").append("\n");
-        sb.append("  CA BasicConstraints: ").append(j.optBoolean("isCa") ? "Yes" : "No").append("\n");
-        sb.append("  Expired: ").append(j.optBoolean("expired") ? "YES" : "No").append("\n");
-        sb.append("  Leaf subject: ").append(j.optString("subject", "")).append("\n\n");
-    }
-
-    private void refreshRkpSummary() {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.getRkpStatus();
-            mainHandler.post(() -> {
-                if (rkpStatusSummary == null)
-                    return;
-                if (!res.ok) {
-                    rkpStatusSummary.setText("Flash updated services.jar to inspect RKP");
-                    return;
-                }
-                JSONObject rkp = parseJsonSafe(res.message);
-                if (!rkp.optBoolean("available", false)) {
-                    rkpStatusSummary.setText("RKP unavailable: " + rkp.optString("error", ""));
-                    return;
-                }
-                JSONArray insts = rkp.optJSONArray("instances");
-                StringBuilder sum = new StringBuilder();
-                if (insts != null) {
-                    for (int i = 0; i < insts.length(); i++) {
-                        JSONObject inst = insts.optJSONObject(i);
-                        if (inst == null || inst.optBoolean("disabled", false))
-                            continue;
-                        String name = inst.optString("name", "");
-                        if ("avf".equals(name))
-                            continue;
-                        if (sum.length() > 0)
-                            sum.append(" · ");
-                        sum.append(name).append(" v").append(inst.optString("hwVersion", "?"));
-                        if (inst.optBoolean("certified", false)) {
-                            sum.append(" (").append(inst.optLong("daysLeft", 0)).append("d)");
-                        }
-                    }
-                }
-                rkpStatusSummary.setText(sum.length() > 0 ? sum.toString() : "RKP active");
-            });
-        });
-    }
-
-    private void showRkpInspector(final boolean refreshProvision) {
-        toast(refreshProvision ? "Provisioning / refreshing RKP chains..." : "Inspecting RKP status...");
-        work(() -> {
-            final PifServiceClient.OpResult res = refreshProvision
-                    ? PifServiceClient.provisionRkp()
-                    : PifServiceClient.getRkpStatus();
-            if (!res.ok) {
-                mainHandler.post(() -> toast("RKP query failed: " + res.message));
-                return;
-            }
-            JSONObject rkp = parseJsonSafe(res.message);
-            List<String> allSerials = new ArrayList<>();
-            JSONArray insts = rkp.optJSONArray("instances");
-            if (insts != null) {
-                for (int i = 0; i < insts.length(); i++) {
-                    JSONObject inst = insts.optJSONObject(i);
-                    JSONArray sArr = inst != null ? inst.optJSONArray("serials") : null;
-                    if (sArr != null) {
-                        for (int j = 0; j < sArr.length(); j++) {
-                            String s = sArr.optString(j, "");
-                            if (!s.isEmpty() && !allSerials.contains(s)) {
-                                allSerials.add(s);
-                            }
-                        }
-                    }
-                }
-            }
-            AttestationCrlChecker.CheckResult crl = allSerials.isEmpty()
-                    ? null
-                    : AttestationCrlChecker.checkSerials(allSerials);
-
-            StringBuilder sb = new StringBuilder();
-            sb.append("RKPD enabled: ").append(rkp.optString("rkpdEnabled", "unknown")).append("\n");
-            sb.append("Host: ").append(rkp.optString("hostname", "")).append("\n");
-            String vendorSt = rkp.optString("vendorRkpStatus", "");
-            if (!vendorSt.isEmpty()) {
-                sb.append("Vendor RKP status: ").append(vendorSt)
-                        .append(" · Widevine RKP: ").append(rkp.optString("widevineRkpStatus", "")).append("\n");
-            }
-            String attModel = rkp.optString("attestModel", "");
-            if (!attModel.isEmpty()) {
-                sb.append("Attestation props: ").append(rkp.optString("attestBrand", ""))
-                        .append(" / ").append(attModel)
-                        .append(" (").append(rkp.optString("attestDevice", "")).append(")\n");
-            }
-            sb.append("\n");
-
-            if (insts != null) {
-                for (int i = 0; i < insts.length(); i++) {
-                    JSONObject inst = insts.optJSONObject(i);
-                    if (inst == null)
-                        continue;
-                    sb.append("[").append(inst.optString("name", "?")).append("]\n");
-                    if (inst.optBoolean("disabled", false)) {
-                        sb.append("  Disabled by device\n\n");
-                        continue;
-                    }
-                    sb.append("  HAL: RKP v").append(inst.optString("hwVersion", "?"))
-                            .append(" · ").append(inst.optString("rpcAuthorName", ""))
-                            .append("\n");
-                    String uid = inst.optString("uniqueId", "");
-                    if (!uid.isEmpty()) {
-                        sb.append("  ID: ").append(uid).append("\n");
-                    }
-                    if (inst.optBoolean("certified", false)) {
-                        sb.append("  Chain: ").append(inst.optInt("chainLength", 0))
-                                .append(" certs · ").append(inst.optString("rootLabel", "")).append("\n");
-                        sb.append("  Valid: ").append(inst.optString("validFrom", ""))
-                                .append(" to ").append(inst.optString("validUntil", ""))
-                                .append(" (").append(inst.optLong("daysLeft", 0)).append("d left)\n");
-                        String hint = inst.optString("rkpApprovalHint", "");
-                        if (!hint.isEmpty()) {
-                            sb.append("  RKP tag: ").append(hint).append("\n");
-                        }
-                    } else {
-                        String err = inst.optString("certifyError", "");
-                        sb.append("  Cert chain: ").append(err.isEmpty() ? "Not provisioned" : err).append("\n");
-                    }
-                    sb.append("\n");
-                }
-            }
-
-            if (crl != null) {
-                sb.append("Google CRL (RKP chains):\n");
-                if (!crl.ok) {
-                    sb.append("  Unavailable (").append(crl.error).append(")\n");
-                } else {
-                    sb.append("  Verdict: ").append(crl.anyRevoked ? "REVOKED / SUSPENDED" : "UNREVOKED")
-                            .append(" (").append(allSerials.size()).append(" certs checked)\n");
-                }
-            }
-
-            final String report = sb.toString().trim();
-            mainHandler.post(() -> {
-                refreshRkpSummary();
-                showGlass(new AlertDialog.Builder(this)
-                        .setTitle(refreshProvision ? "RKP provisioned" : "RKP status")
-                        .setMessage(report)
-                        .setPositiveButton("OK", null)
-                        .setNeutralButton("Copy report", (d, w) -> copyTextToClipboard("RKP Status", report)));
-            });
-        });
-    }
-
-    private void pickRkpCsrInstance() {
-        final String[] options = { "default (TEE KeyMint)", "strongbox (StrongBox)" };
-        final String[] names = { "default", "strongbox" };
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("Generate RKP CSR")
-                .setItems(options, (d, which) -> generateRkpCsr(names[which]))
-                .setNegativeButton("Cancel", null));
-    }
-
-    private void generateRkpCsr(final String instance) {
-        toast("Generating RKP CSR for " + instance + "...");
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.getRkpCsr(instance, "");
-            if (!res.ok) {
-                mainHandler.post(() -> toast("CSR failed: " + res.message));
-                return;
-            }
-            JSONObject obj = parseJsonSafe(res.message);
-            if (!obj.optBoolean("ok", false)) {
-                mainHandler.post(() -> toast("CSR error: " + obj.optString("error", "unknown")));
-                return;
-            }
-            final String csrB64 = obj.optString("csrBase64", "");
-            int sizeBytes = obj.optInt("sizeBytes", 0);
-            String sha = obj.optString("sha256", "");
-            String preview = csrB64.length() > 160 ? (csrB64.substring(0, 160) + "…") : csrB64;
-            final String msg = "Instance: " + instance
-                    + "\nCBOR size: " + sizeBytes + " bytes"
-                    + "\nSHA-256: " + sha
-                    + "\n\nBase64 preview:\n" + preview;
-            mainHandler.post(() -> showGlass(new AlertDialog.Builder(this)
-                    .setTitle("RKP CSR generated")
-                    .setMessage(msg)
-                    .setPositiveButton("Copy CSR", (d, w) -> copyTextToClipboard("RKP CSR (" + instance + ")", csrB64))
-                    .setNegativeButton("Close", null)));
-        });
-    }
-
-    private void copyTextToClipboard(String label, String value) {
-        try {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText(label, value));
-                toast("Copied to clipboard");
-            }
-        } catch (Throwable t) {
-            toast("Copy failed: " + t.getMessage());
-        }
-    }
-
-    private void triggerUiOptimize() {
-        toast("Starting UI/system dexopt in background...");
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.optimizeUi();
-            mainHandler.post(() -> toast(res.message));
-        });
-    }
-
-    private void pickPixelModel() {
-        showGlass(new AlertDialog.Builder(this)
-                .setTitle("PixelProps model")
-                .setItems(PIXEL_MODEL_LABELS, (d, which) -> {
-                    Map<String, String> props = parsePropLines(applySwitchesToProp(currentPropText));
-                    props.put("pixelPropsModel", PIXEL_MODEL_IDS[which]);
-                    savePifAndRestart(serializePropMap(props),
-                            "PixelProps model set to " + PIXEL_MODEL_IDS[which]);
-                })
-                .setNegativeButton("Cancel", null));
-    }
-
     // -------------------------------------------------------------------------
-    // Shared Searchable App Picker (used by Games tab & HMA Hide Apps tab)
+    // Searchable app picker (Thermal pins and Touch games)
     // -------------------------------------------------------------------------
 
     private void openSingleAppPicker(String title, Set<String> excludedPkgs,
             boolean includeSystemByDefault, Consumer<AppEntry> onPicked) {
         openAppPickerInternal(title, excludedPkgs, Collections.emptySet(),
                 includeSystemByDefault, false, onPicked, null);
-    }
-
-    private void openMultiAppPicker(String title, Set<String> initialSelected,
-            boolean includeSystemByDefault, Consumer<Set<String>> onSaved) {
-        openAppPickerInternal(title, Collections.emptySet(), initialSelected,
-                includeSystemByDefault, true, null, onSaved);
     }
 
     private static final class AppEntry {
@@ -3107,891 +2049,6 @@ public final class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // Device Profile & Games Tabs (both edit one per-app rule map, each owns its
-    // keys)
-    // -------------------------------------------------------------------------
-
-    private void buildProfilesPage(FrameLayout root) {
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        root.addView(page);
-        pages.add(page);
-        pageHeader(page, "Device Profile", null);
-
-        LinearLayout masterCard = card(page);
-        switchRow(masterCard, PROFILE_TOGGLE);
-
-        profileSearch = field("Search apps or packages", "");
-        Drawable searchIcon = getDrawable(R.drawable.ic_search).mutate();
-        searchIcon.setTint(cOnSurfaceVar);
-        profileSearch.setCompoundDrawablesRelativeWithIntrinsicBounds(searchIcon, null, null, null);
-        profileSearch.setCompoundDrawablePadding(dp(12));
-        profileSearch.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                refilterProfiles();
-            }
-        });
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sLp.topMargin = dp(16);
-        page.addView(profileSearch, sLp);
-
-        profileSysToggle = new CheckBox(this);
-        profileSysToggle.setText("Show system apps");
-        profileSysToggle.setTextColor(cOnSurfaceVar);
-        profileSysToggle.setTextSize(13.0f);
-        profileSysToggle.setButtonTintList(ColorStateList.valueOf(cPrimary));
-        profileSysToggle.setOnCheckedChangeListener((btn, checked) -> refilterProfiles());
-        page.addView(profileSysToggle);
-
-        profileAdapter = new BaseAdapter() {
-            @Override
-            public int getCount() {
-                return profileVisible.size();
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return profileVisible.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, ViewGroup parent) {
-                return appListRow(convertView, profileVisible.get(position));
-            }
-        };
-        profileListView = new ListView(this);
-        profileListView.setDivider(null);
-        profileListView.setClipToPadding(false);
-        profileListView.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        profileListView.setAdapter(profileAdapter);
-        profileListView.setOnItemClickListener((parent, view, position, id) -> {
-            AppEntry e = profileVisible.get(position);
-            showProfileEditor(e.packageName, e.label);
-        });
-        TextView empty = text("Loading apps…", 14.0f, cOnSurfaceVar, false);
-        empty.setGravity(Gravity.CENTER_HORIZONTAL);
-        empty.setPadding(0, dp(32), 0, 0);
-        page.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        page.addView(profileListView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        profileListView.setEmptyView(empty);
-    }
-
-    // Recycled row: views are built once per visible slot, only text/icon are
-    // rebound.
-    private View appListRow(View convertView, AppEntry e) {
-        LinearLayout row = (LinearLayout) convertView;
-        if (row == null) {
-            row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(68));
-            row.setPadding(dp(20), dp(10), dp(20), dp(10));
-            row.setBackground(ripple());
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(40), dp(40));
-            iconLp.rightMargin = dp(16);
-            row.addView(new ImageView(this), iconLp);
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            for (int i = 0; i < 2; i++) {
-                TextView tv = text("", i == 0 ? 16.0f : 13.0f, cOnSurface, false);
-                tv.setSingleLine(true);
-                tv.setEllipsize(TextUtils.TruncateAt.END);
-                col.addView(tv);
-            }
-            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        }
-        LinearLayout col = (LinearLayout) row.getChildAt(1);
-        ((TextView) col.getChildAt(0)).setText(e.label);
-        String summary = profileSummary(appRules.optJSONObject(e.packageName));
-        TextView sub = (TextView) col.getChildAt(1);
-        sub.setText(summary != null ? summary : e.packageName);
-        sub.setTextColor(summary != null ? cPrimary : cOnSurfaceVar);
-        bindIcon((ImageView) row.getChildAt(0), e.packageName);
-        return row;
-    }
-
-    // Icons load off the UI thread on first sight and are cached, so scrolling
-    // never blocks.
-    private void bindIcon(ImageView iv, String pkg) {
-        iv.setTag(pkg);
-        Drawable cached = iconCache.get(pkg);
-        iv.setImageDrawable(cached);
-        if (cached != null || !iconPending.add(pkg)) {
-            return;
-        }
-        final PackageManager pm = getPackageManager();
-        iconExecutor.execute(() -> {
-            Drawable d;
-            try {
-                d = pm.getApplicationIcon(pkg);
-            } catch (PackageManager.NameNotFoundException ex) {
-                d = pm.getDefaultActivityIcon();
-            }
-            final Drawable icon = d;
-            mainHandler.post(() -> {
-                iconCache.put(pkg, icon);
-                iconPending.remove(pkg);
-                for (int i = 0; i < profileListView.getChildCount(); i++) {
-                    View iconView = ((ViewGroup) profileListView.getChildAt(i)).getChildAt(0);
-                    if (pkg.equals(iconView.getTag())) {
-                        ((ImageView) iconView).setImageDrawable(icon);
-                    }
-                }
-            });
-        });
-    }
-
-    private List<AppEntry> loadInstalledApps() {
-        PackageManager pm = getPackageManager();
-        String self = getPackageName();
-        List<AppEntry> out = new ArrayList<>();
-        for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
-            if (ai == null || ai.packageName == null || self.equals(ai.packageName)) {
-                continue;
-            }
-            out.add(new AppEntry(ai.packageName, ai.loadLabel(pm).toString(), null,
-                    (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0));
-        }
-        out.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
-        return out;
-    }
-
-    private void loadGameApps() {
-        work(() -> {
-            final JSONObject map = parseJsonSafe(PifServiceClient.getAppSpoofs());
-            // shortcut: installed-app list is cached per launch; apps installed meanwhile
-            // show after reopening.
-            final List<AppEntry> apps = installedApps != null ? installedApps : loadInstalledApps();
-            final List<String> pkgs = new ArrayList<>();
-            map.keys().forEachRemaining(pkg -> {
-                if (gameSummary(map.optJSONObject(pkg)) != null) {
-                    pkgs.add(pkg);
-                }
-            });
-            Collections.sort(pkgs);
-
-            PackageManager pm = getPackageManager();
-            final String[] labels = new String[pkgs.size()];
-            final Drawable[] icons = new Drawable[pkgs.size()];
-            for (int i = 0; i < pkgs.size(); i++) {
-                String pkg = pkgs.get(i);
-                try {
-                    ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                    labels[i] = ai.loadLabel(pm).toString();
-                    icons[i] = ai.loadIcon(pm);
-                } catch (PackageManager.NameNotFoundException e) {
-                    labels[i] = pkg + " (not installed)";
-                    icons[i] = pm.getDefaultActivityIcon();
-                }
-            }
-            mainHandler.post(() -> {
-                appRules = map;
-                installedApps = apps;
-                renderGameList(pkgs, labels, icons);
-                refilterProfiles();
-            });
-        });
-    }
-
-    private boolean hasProfile(String pkg) {
-        return profileSummary(appRules.optJSONObject(pkg)) != null;
-    }
-
-    private void refilterProfiles() {
-        List<AppEntry> apps = installedApps;
-        if (apps == null) {
-            return;
-        }
-        String q = profileSearch.getText().toString().trim().toLowerCase();
-        boolean showSys = profileSysToggle.isChecked();
-        profileVisible.clear();
-        for (AppEntry e : apps) {
-            if (!showSys && e.system && !hasProfile(e.packageName)) {
-                continue;
-            }
-            if (q.isEmpty() || e.label.toLowerCase().contains(q)
-                    || e.packageName.toLowerCase().contains(q)) {
-                profileVisible.add(e);
-            }
-        }
-        // Stable sort: configured apps first, label order kept within each group.
-        profileVisible.sort(Comparator.comparing((AppEntry e) -> !hasProfile(e.packageName)));
-        ((TextView) profileListView.getEmptyView()).setText("No apps match");
-        profileAdapter.notifyDataSetChanged();
-    }
-
-    private void renderGameList(List<String> pkgs, String[] labels, Drawable[] icons) {
-        gameList.removeAllViews();
-        row(gameList, R.drawable.ic_add, "Add app", "Search your installed apps", cPrimary,
-                v -> openSingleAppPicker("Add app", new LinkedHashSet<>(pkgs), false,
-                        picked -> showGameEditor(picked.packageName, picked.label, picked.icon)));
-        if (pkgs.isEmpty()) {
-            TextView empty = text(
-                    "Added apps get their own GPU and CPU presets. "
-                            + "They restart with the new identity when you save.",
-                    13.0f, cOnSurfaceVar, false);
-            empty.setPadding(dp(20), dp(4), dp(20), dp(20));
-            gameList.addView(empty);
-            return;
-        }
-        for (int i = 0; i < pkgs.size(); i++) {
-            final String pkg = pkgs.get(i);
-            final String label = labels[i];
-            final Drawable icon = icons[i];
-            row(gameList, icon, label, gameSummary(appRules.optJSONObject(pkg)), cOnSurface,
-                    v -> showGameEditor(pkg, label, icon));
-        }
-    }
-
-    private static String profileName(String id) {
-        int idx = Arrays.asList(GAME_PROFILE_IDS).indexOf(id);
-        return idx >= 0 ? GAME_PROFILE_LABELS[idx] : id;
-    }
-
-    /** Device Profile page summary, or null when the rule sets none of its keys. */
-    private static String profileSummary(JSONObject rule) {
-        if (rule == null) {
-            return null;
-        }
-        List<String> parts = new ArrayList<>();
-        String profile = rule.optString("profile");
-        if (!profile.isEmpty()) {
-            parts.add(profileName(profile));
-        }
-        JSONObject props = rule.optJSONObject("props");
-        if (props != null && props.length() > 0) {
-            parts.add("Custom identity");
-        }
-        if (rule.optBoolean("tensor")) {
-            parts.add("Tensor");
-        }
-        return parts.isEmpty() ? null : String.join(" · ", parts);
-    }
-
-    /** Games page summary, or null when the rule sets no GPU/CPU preset. */
-    private static String gameSummary(JSONObject rule) {
-        if (rule == null) {
-            return null;
-        }
-        List<String> parts = new ArrayList<>();
-        for (String key : GAME_KEYS) {
-            String val = rule.optString(key);
-            if (!val.isEmpty()) {
-                parts.add(val);
-            }
-        }
-        return parts.isEmpty() ? null : String.join(" · ", parts);
-    }
-
-    private void showProfileEditor(String pkg, String appLabel) {
-        JSONObject existing = appRules.optJSONObject(pkg);
-        JSONObject existingProps = existing != null ? existing.optJSONObject("props") : null;
-        final String[] profile = { existing != null ? existing.optString("profile", "") : "" };
-
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        Drawable icon = iconCache.get(pkg);
-        addAppHeader(inner, icon != null ? icon : getPackageManager().getDefaultActivityIcon(), appLabel, pkg);
-
-        section(inner, "Identity");
-        final TextView profSub = row(inner, R.drawable.ic_tab_device, "Device profile",
-                profileName(profile[0]), cOnSurface, null);
-        ((View) profSub.getParent().getParent()).setOnClickListener(
-                v -> choose("Device profile", GAME_PROFILE_IDS, GAME_PROFILE_LABELS, profile, profSub));
-        final Switch tensorSw = toggle(inner, "Tensor features",
-                "Unlock Tensor-only Google features in this app");
-        tensorSw.setChecked(existing != null && existing.optBoolean("tensor", false));
-
-        section(inner, "Custom identity (optional)");
-        final String[] keys = { "MODEL", "BRAND", "MANUFACTURER", "DEVICE" };
-        final EditText[] edits = new EditText[keys.length];
-        for (int i = 0; i < keys.length; i++) {
-            edits[i] = field(keys[i], existingProps != null ? existingProps.optString(keys[i], "") : "");
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.leftMargin = dp(20);
-            lp.rightMargin = dp(20);
-            lp.bottomMargin = dp(8);
-            inner.addView(edits[i], lp);
-        }
-
-        ruleSheet(inner, pkg, appLabel, PROFILE_KEYS, profileSummary(existing) != null, () -> {
-            Map<String, Object> upd = new HashMap<>();
-            Map<String, String> custom = new LinkedHashMap<>();
-            for (int i = 0; i < keys.length; i++) {
-                String val = edits[i].getText().toString().trim();
-                if (!val.isEmpty()) {
-                    custom.put(keys[i], val);
-                }
-            }
-            if (!profile[0].isEmpty())
-                upd.put("profile", profile[0]);
-            if (!custom.isEmpty())
-                upd.put("props", new JSONObject(custom));
-            if (tensorSw.isChecked())
-                upd.put("tensor", true);
-            return upd;
-        });
-    }
-
-    private void showGameEditor(String pkg, String appLabel, Drawable appIcon) {
-        JSONObject existing = appRules.optJSONObject(pkg);
-        final String[] gpu = { existing != null ? existing.optString("gpu", "") : "" };
-        final String[] cpu = { existing != null ? existing.optString("cpu", "") : "" };
-
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        addAppHeader(inner, appIcon, appLabel, pkg);
-        section(inner, "Performance presets");
-
-        final TextView gpuSub = row(inner, R.drawable.ic_bolt, "GPU preset",
-                noneIfEmpty(gpu[0]), cOnSurface, null);
-        ((View) gpuSub.getParent().getParent()).setOnClickListener(
-                v -> choose("GPU preset", GPU_PRESET_IDS, gpu, gpuSub));
-        final TextView cpuSub = row(inner, R.drawable.ic_tab_tune, "CPU preset",
-                noneIfEmpty(cpu[0]), cOnSurface, null);
-        ((View) cpuSub.getParent().getParent()).setOnClickListener(
-                v -> choose("CPU preset", CPU_PRESET_IDS, cpu, cpuSub));
-
-        ruleSheet(inner, pkg, appLabel, GAME_KEYS, gameSummary(existing) != null, () -> {
-            Map<String, Object> upd = new HashMap<>();
-            if (!gpu[0].isEmpty())
-                upd.put("gpu", gpu[0]);
-            if (!cpu[0].isEmpty())
-                upd.put("cpu", cpu[0]);
-            return upd;
-        });
-    }
-
-    private void ruleSheet(LinearLayout inner, String pkg, String appLabel, String[] ownKeys,
-            boolean showRemove, Supplier<Map<String, Object>> collect) {
-        ScrollView sv = new ScrollView(this);
-        sv.addView(inner);
-        final Dialog[] dlgRef = new Dialog[1];
-        LinearLayout actions = sheetActionBar(showRemove, () -> {
-            dlgRef[0].dismiss();
-            saveRule(pkg, ownKeys, Collections.emptyMap(), "Removed " + appLabel);
-        }, () -> dlgRef[0].dismiss(), () -> {
-            dlgRef[0].dismiss();
-            saveRule(pkg, ownKeys, collect.get(), null);
-        });
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        wrap.addView(actions);
-        dlgRef[0] = sheet(wrap);
-    }
-
-    // Replaces only ownKeys in pkg's rule so the other page's settings survive.
-    private void saveRule(String pkg, String[] ownKeys, Map<String, Object> updates, String okMessage) {
-        final String snapshot = appRules.toString();
-        work(() -> {
-            try {
-                JSONObject all = new JSONObject(snapshot);
-                JSONObject item = all.optJSONObject(pkg);
-                if (item == null) {
-                    item = new JSONObject();
-                }
-                for (String k : ownKeys) {
-                    item.remove(k);
-                }
-                for (Map.Entry<String, Object> e : updates.entrySet()) {
-                    item.put(e.getKey(), e.getValue());
-                }
-                if (item.length() == 0) {
-                    all.remove(pkg);
-                } else {
-                    all.put(pkg, item);
-                }
-                final PifServiceClient.OpResult res = PifServiceClient.setAppSpoofs(all.toString(), pkg);
-                mainHandler.post(() -> {
-                    applied(res.ok, (res.ok && okMessage != null) ? okMessage : res.message);
-                    loadGameApps();
-                });
-            } catch (Throwable t) {
-                mainHandler.post(() -> toast("Save failed: " + t.getMessage()));
-            }
-        });
-    }
-
-    // -------------------------------------------------------------------------
-    // Hide Apps Tab (Rootless HMA-OSS Integration)
-    // -------------------------------------------------------------------------
-
-    private void loadHmaState() {
-        work(() -> {
-            final PifServiceClient.OpResult cfgRes = PifServiceClient.getHmaConfigResult();
-            final JSONObject cfg = cfgRes.ok ? parseJsonSafe(cfgRes.message) : new JSONObject();
-            final JSONObject presets = cfgRes.ok ? parseJsonSafe(PifServiceClient.getHmaPresets()) : new JSONObject();
-            JSONObject scope = cfg.optJSONObject("scope");
-            final List<String> targets = new ArrayList<>();
-            if (scope != null) {
-                scope.keys().forEachRemaining(targets::add);
-                Collections.sort(targets);
-            }
-            PackageManager pm = getPackageManager();
-            final String[] labels = new String[targets.size()];
-            final Drawable[] icons = new Drawable[targets.size()];
-            for (int i = 0; i < targets.size(); i++) {
-                String pkg = targets.get(i);
-                try {
-                    ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                    labels[i] = ai.loadLabel(pm).toString();
-                    icons[i] = ai.loadIcon(pm);
-                } catch (PackageManager.NameNotFoundException e) {
-                    labels[i] = pkg + " (not installed)";
-                    icons[i] = pm.getDefaultActivityIcon();
-                }
-            }
-            mainHandler.post(() -> renderHmaState(cfgRes, cfg, presets, targets, labels, icons));
-        });
-    }
-
-    private void renderHmaState(PifServiceClient.OpResult cfgRes, JSONObject cfg, JSONObject presets,
-            List<String> targets, String[] labels, Drawable[] icons) {
-        hmaConfig = cfg;
-        hmaPresets = presets;
-
-        if (cfgRes.ok) {
-            boolean enabled = cfg.optBoolean("enabled", false);
-            hmaStatusSub.setTextColor(enabled ? cPrimary : cOnSurfaceVar);
-            hmaStatusSub.setText(enabled
-                    ? ("Active inside system_server · " + targets.size() + " target app"
-                            + (targets.size() == 1 ? "" : "s"))
-                    : "Ready in system_server · Switch on below to filter");
-        } else {
-            hmaStatusSub.setTextColor(cError);
-            hmaStatusSub.setText("Old services.jar detected (" + cfgRes.message
-                    + "). Flash pif-rootless-CPH2793IN.zip onto /system to activate Hide Apps.");
-        }
-
-        syncingHmaSwitch = true;
-        hmaMasterSwitch.setEnabled(cfgRes.ok);
-        hmaMasterSwitch.setChecked(cfgRes.ok && cfg.optBoolean("enabled", false));
-        hmaDetailLogSwitch.setEnabled(cfgRes.ok);
-        hmaDetailLogSwitch.setChecked(cfgRes.ok && cfg.optBoolean("detailLog", false));
-        syncingHmaSwitch = false;
-
-        int totalDetected = 0;
-        for (String[] m : HMA_PRESET_META) {
-            JSONArray arr = presets.optJSONArray(m[0]);
-            if (arr != null) {
-                totalDetected += arr.length();
-            }
-        }
-        hmaPresetSummary.setText(totalDetected > 0
-                ? (totalDetected + " detected apps across " + HMA_PRESET_META.length + " presets")
-                : "Inspect auto-detected detectors, root & Xposed apps");
-
-        JSONObject tpls = cfg.optJSONObject("templates");
-        int tplCount = tpls != null ? tpls.length() : 0;
-        hmaTemplateSummary.setText(tplCount > 0
-                ? (tplCount + " saved template" + (tplCount == 1 ? "" : "s"))
-                : "Create reusable app groups");
-
-        hmaList.removeAllViews();
-        row(hmaList, R.drawable.ic_add, "Add target app",
-                "Choose an app to hide others from", cPrimary, v -> {
-                    Set<String> excluded = new LinkedHashSet<>(targets);
-                    openSingleAppPicker("Protect target app", excluded, false,
-                            picked -> showHmaRuleEditor(picked.packageName, picked.label, picked.icon));
-                });
-
-        if (targets.isEmpty()) {
-            TextView empty = text(
-                    "Add banking, DRM, or detector apps here to hide other installed apps and "
-                            + "installer info from them cleanly inside system_server — no root or Zygisk needed.",
-                    13.0f, cOnSurfaceVar, false);
-            empty.setPadding(dp(20), dp(4), dp(20), dp(20));
-            hmaList.addView(empty);
-            return;
-        }
-
-        JSONObject scope = cfg.optJSONObject("scope");
-        for (int i = 0; i < targets.size(); i++) {
-            final String pkg = targets.get(i);
-            final String label = labels[i];
-            final Drawable icon = icons[i];
-            JSONObject rule = scope != null ? scope.optJSONObject(pkg) : null;
-            row(hmaList, icon, label, hmaRuleSummary(rule), cOnSurface,
-                    v -> showHmaRuleEditor(pkg, label, icon));
-        }
-    }
-
-    private static String hmaRuleSummary(JSONObject rule) {
-        if (rule == null) {
-            return "Inactive";
-        }
-        List<String> parts = new ArrayList<>();
-        boolean wl = rule.optBoolean("useWhitelist", false);
-        parts.add(wl ? "Whitelist" : "Blacklist");
-        JSONArray presets = rule.optJSONArray("applyPresets");
-        if (presets != null && presets.length() > 0) {
-            parts.add(presets.length() + " preset" + (presets.length() == 1 ? "" : "s"));
-        }
-        JSONArray tpls = rule.optJSONArray("applyTemplates");
-        if (tpls != null && tpls.length() > 0) {
-            parts.add(tpls.length() + " template" + (tpls.length() == 1 ? "" : "s"));
-        }
-        JSONArray extra = rule.optJSONArray("extraAppList");
-        if (extra != null && extra.length() > 0) {
-            parts.add(extra.length() + (wl ? " allowed" : " extra hidden"));
-        }
-        if (rule.optBoolean("hideInstallationSource", false)) {
-            parts.add("Hide source");
-        }
-        return String.join(" · ", parts);
-    }
-
-    private void updateHmaTopBool(String key, boolean value, String okMsg) {
-        work(() -> {
-            try {
-                hmaConfig.put(key, value);
-                final PifServiceClient.OpResult res = PifServiceClient.setHmaConfig(hmaConfig.toString(), "");
-                mainHandler.post(() -> {
-                    toast(res.ok ? okMsg : res.message);
-                    if (!res.ok) {
-                        loadHmaState();
-                    }
-                    refreshStatus();
-                });
-            } catch (Throwable t) {
-                mainHandler.post(() -> toast("Failed: " + t.getMessage()));
-            }
-        });
-    }
-
-    private void saveHmaConfigAsync(String stopPkg, String okMessage) {
-        final String payload = hmaConfig.toString();
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.setHmaConfig(payload, stopPkg);
-            mainHandler.post(() -> {
-                if (res.ok) {
-                    toast(okMessage);
-                } else {
-                    toast(res.message);
-                }
-                loadHmaState();
-                refreshStatus();
-            });
-        });
-    }
-
-    private void showHmaRuleEditor(String pkg, String appLabel, Drawable appIcon) {
-        JSONObject scope = hmaConfig.optJSONObject("scope");
-        if (scope == null) {
-            scope = new JSONObject();
-        }
-        JSONObject existing = scope.optJSONObject(pkg);
-        boolean isNew = (existing == null);
-
-        boolean useWhitelist = existing != null && existing.optBoolean("useWhitelist", false);
-        boolean hideManager = existing == null || existing.optBoolean("hideManager", true);
-        boolean excludeSys = existing == null || existing.optBoolean("excludeSystemApps", true);
-        boolean hideSource = existing != null && existing.optBoolean("hideInstallationSource", false);
-        boolean hideSysSource = existing != null && existing.optBoolean("hideSystemInstallationSource", false);
-        boolean exclSelfSource = existing == null || existing.optBoolean("excludeTargetInstallationSource", true);
-
-        Set<String> selectedPresets = jsonArrayToSet(existing != null ? existing.optJSONArray("applyPresets") : null);
-        if (isNew) {
-            selectedPresets.add("detector_apps");
-            selectedPresets.add("root_apps");
-            selectedPresets.add("xposed");
-            selectedPresets.add("sus_apps");
-        }
-        Set<String> selectedTemplates = jsonArrayToSet(
-                existing != null ? existing.optJSONArray("applyTemplates") : null);
-        final Set<String> extraApps = jsonArrayToSet(existing != null ? existing.optJSONArray("extraAppList") : null);
-        final Set<String> oppositeApps = jsonArrayToSet(
-                existing != null ? existing.optJSONArray("extraOppositeAppList") : null);
-
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(inner);
-
-        addAppHeader(inner, appIcon, appLabel, pkg);
-        section(inner, "Filter mode");
-
-        final Switch wlSw = toggle(inner, "Whitelist mode",
-                "Off: hide matched presets/apps · On: hide ALL except allowed");
-        wlSw.setChecked(useWhitelist);
-        final Switch hideMgrSw = toggle(inner, "Hide ニシュチャイTools",
-                "Prevent this app from detecting this manager");
-        hideMgrSw.setChecked(hideManager);
-        final Switch exclSysSw = toggle(inner, "Exclude system apps",
-                "Keep system packages visible in Whitelist mode");
-        exclSysSw.setChecked(excludeSys);
-        final Switch hideSrcSw = toggle(inner, "Hide install source",
-                "Spoof null installer package & install source info");
-        hideSrcSw.setChecked(hideSource);
-        final Switch hideSysSrcSw = toggle(inner, "Hide system install source",
-                "Also hide Play Store / system installer names");
-        hideSysSrcSw.setChecked(hideSysSource);
-        final Switch exclSelfSrcSw = toggle(inner, "Keep own install source",
-                "Do not strip installer info when app queries itself");
-        exclSelfSrcSw.setChecked(exclSelfSource);
-
-        section(inner, "Built-in presets (HMA-OSS)");
-        final Map<String, CheckBox> presetChecks = new LinkedHashMap<>();
-        for (String[] meta : HMA_PRESET_META) {
-            JSONArray detected = hmaPresets.optJSONArray(meta[0]);
-            int cnt = detected != null ? detected.length() : 0;
-            String label = meta[1] + " (" + cnt + ")";
-            CheckBox cb = checkRow(inner, label, meta[2], selectedPresets.contains(meta[0]));
-            presetChecks.put(meta[0], cb);
-        }
-
-        JSONObject templatesObj = hmaConfig.optJSONObject("templates");
-        final Map<String, CheckBox> templateChecks = new LinkedHashMap<>();
-        if (templatesObj != null && templatesObj.length() > 0) {
-            section(inner, "Templates");
-            Iterator<String> it = templatesObj.keys();
-            while (it.hasNext()) {
-                String tName = it.next();
-                JSONObject tpl = templatesObj.optJSONObject(tName);
-                JSONArray apps = tpl != null ? tpl.optJSONArray("appList") : null;
-                int cnt = apps != null ? apps.length() : 0;
-                CheckBox cb = checkRow(inner, tName, cnt + " app" + (cnt == 1 ? "" : "s"),
-                        selectedTemplates.contains(tName));
-                templateChecks.put(tName, cb);
-            }
-        }
-
-        section(inner, "Custom app lists");
-        final TextView extraSub = row(inner, R.drawable.ic_tab_hide,
-                "Extra hidden / allowed apps",
-                extraApps.size() + " selected", cOnSurface, null);
-        ((View) extraSub.getParent().getParent()).setOnClickListener(
-                v -> openMultiAppPicker("Extra apps (" + (wlSw.isChecked() ? "Allowed" : "Hidden") + ")",
-                        extraApps, false, picked -> {
-                            extraApps.clear();
-                            extraApps.addAll(picked);
-                            extraSub.setText(extraApps.size() + " selected");
-                        }));
-
-        final TextView oppSub = row(inner, R.drawable.ic_restore,
-                "Exceptions (opposite list)",
-                oppositeApps.size() + " overrides", cOnSurface, null);
-        ((View) oppSub.getParent().getParent()).setOnClickListener(v -> openMultiAppPicker("Exceptions (opposite list)",
-                oppositeApps, false, picked -> {
-                    oppositeApps.clear();
-                    oppositeApps.addAll(picked);
-                    oppSub.setText(oppositeApps.size() + " overrides");
-                }));
-
-        final Dialog[] dlgRef = new Dialog[1];
-        LinearLayout actions = sheetActionBar(!isNew, () -> {
-            dlgRef[0].dismiss();
-            JSONObject sc = hmaConfig.optJSONObject("scope");
-            if (sc != null) {
-                sc.remove(pkg);
-            }
-            saveHmaConfigAsync(pkg, "Removed HMA rule for " + appLabel);
-        }, () -> dlgRef[0].dismiss(), () -> {
-            dlgRef[0].dismiss();
-            try {
-                if (!hmaConfig.has("enabled")) {
-                    hmaConfig.put("enabled", true);
-                } else if (!hmaConfig.optBoolean("enabled", false)) {
-                    hmaConfig.put("enabled", true);
-                }
-                JSONObject sc = hmaConfig.optJSONObject("scope");
-                if (sc == null) {
-                    sc = new JSONObject();
-                    hmaConfig.put("scope", sc);
-                }
-                JSONObject rule = new JSONObject();
-                rule.put("useWhitelist", wlSw.isChecked());
-                rule.put("hideManager", hideMgrSw.isChecked());
-                rule.put("excludeSystemApps", exclSysSw.isChecked());
-                rule.put("hideInstallationSource", hideSrcSw.isChecked());
-                rule.put("hideSystemInstallationSource", hideSysSrcSw.isChecked());
-                rule.put("excludeTargetInstallationSource", exclSelfSrcSw.isChecked());
-
-                JSONArray pArr = new JSONArray();
-                for (Map.Entry<String, CheckBox> e : presetChecks.entrySet()) {
-                    if (e.getValue().isChecked()) {
-                        pArr.put(e.getKey());
-                    }
-                }
-                rule.put("applyPresets", pArr);
-
-                JSONArray tArr = new JSONArray();
-                for (Map.Entry<String, CheckBox> e : templateChecks.entrySet()) {
-                    if (e.getValue().isChecked()) {
-                        tArr.put(e.getKey());
-                    }
-                }
-                rule.put("applyTemplates", tArr);
-                rule.put("extraAppList", new JSONArray(extraApps));
-                rule.put("extraOppositeAppList", new JSONArray(oppositeApps));
-                sc.put(pkg, rule);
-                saveHmaConfigAsync(pkg, "Saved HMA rule & restarted " + appLabel);
-            } catch (Throwable t) {
-                toast("Save failed: " + t.getMessage());
-            }
-        });
-
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        wrap.addView(actions);
-        dlgRef[0] = sheet(wrap);
-    }
-
-    private void showPresetInspector() {
-        work(() -> {
-            final JSONObject refreshed = parseJsonSafe(PifServiceClient.getHmaPresets());
-            mainHandler.post(() -> {
-                hmaPresets = refreshed;
-                LinearLayout inner = new LinearLayout(this);
-                inner.setOrientation(LinearLayout.VERTICAL);
-                ScrollView sv = new ScrollView(this);
-                sv.addView(inner);
-                inner.addView(sheetTitle("Detected HMA-OSS presets"));
-
-                for (String[] meta : HMA_PRESET_META) {
-                    JSONArray arr = refreshed.optJSONArray(meta[0]);
-                    int count = arr != null ? arr.length() : 0;
-                    StringBuilder sb = new StringBuilder();
-                    if (arr != null && arr.length() > 0) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            if (i > 0)
-                                sb.append('\n');
-                            sb.append(arr.optString(i));
-                        }
-                    }
-                    final String details = sb.length() > 0
-                            ? sb.toString()
-                            : "No matching packages installed right now.";
-                    row(inner, R.drawable.ic_tab_shield, meta[1] + " (" + count + ")",
-                            meta[2], cOnSurface, v -> showGlass(new AlertDialog.Builder(this)
-                                    .setTitle(meta[1])
-                                    .setMessage(details)
-                                    .setPositiveButton("Close", null)));
-                }
-                final Dialog dlg = sheet(sv);
-                inner.setPadding(0, 0, 0, dp(16));
-                sv.setOnLongClickListener(v -> {
-                    dlg.dismiss();
-                    return true;
-                });
-            });
-        });
-    }
-
-    private void showTemplateManager() {
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.addView(sheetTitle("Hide list templates"));
-
-        final Dialog[] dlgRef = new Dialog[1];
-        row(inner, R.drawable.ic_add, "New template",
-                "Group multiple apps once and reuse across target apps", cPrimary, v -> {
-                    dlgRef[0].dismiss();
-                    showEditTemplateDialog(null, Collections.emptySet());
-                });
-
-        JSONObject templates = hmaConfig.optJSONObject("templates");
-        if (templates == null || templates.length() == 0) {
-            TextView note = text("No templates yet. Tap \"New template\" to create one.",
-                    13.0f, cOnSurfaceVar, false);
-            note.setPadding(dp(20), dp(4), dp(20), dp(20));
-            inner.addView(note);
-        } else {
-            Iterator<String> it = templates.keys();
-            while (it.hasNext()) {
-                final String name = it.next();
-                JSONObject tpl = templates.optJSONObject(name);
-                final Set<String> apps = jsonArrayToSet(tpl != null ? tpl.optJSONArray("appList") : null);
-                row(inner, R.drawable.ic_tab_tune, name,
-                        apps.size() + " app" + (apps.size() == 1 ? "" : "s"),
-                        cOnSurface, v -> {
-                            dlgRef[0].dismiss();
-                            showEditTemplateDialog(name, apps);
-                        });
-            }
-        }
-        dlgRef[0] = sheet(inner);
-    }
-
-    private void showEditTemplateDialog(String existingName, Set<String> initialApps) {
-        final EditText nameEdit = field("Template name", existingName != null ? existingName : "");
-        LinearLayout inner = new LinearLayout(this);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.addView(sheetTitle(existingName != null ? "Edit template" : "New template"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(20);
-        lp.rightMargin = dp(20);
-        lp.bottomMargin = dp(8);
-        inner.addView(nameEdit, lp);
-
-        final Set<String> picked = new LinkedHashSet<>(initialApps);
-        final TextView countSub = row(inner, R.drawable.ic_tab_hide, "Apps in template",
-                picked.size() + " selected", cOnSurface, null);
-        ((View) countSub.getParent().getParent())
-                .setOnClickListener(v -> openMultiAppPicker("Select template apps", picked, false, sel -> {
-                    picked.clear();
-                    picked.addAll(sel);
-                    countSub.setText(picked.size() + " selected");
-                }));
-
-        final Dialog[] dlgRef = new Dialog[1];
-        LinearLayout actions = sheetActionBar(existingName != null, () -> {
-            dlgRef[0].dismiss();
-            JSONObject tpls = hmaConfig.optJSONObject("templates");
-            if (tpls != null) {
-                tpls.remove(existingName);
-            }
-            saveHmaConfigAsync("", "Deleted template " + existingName);
-        }, () -> dlgRef[0].dismiss(), () -> {
-            String newName = nameEdit.getText().toString().trim();
-            if (newName.isEmpty()) {
-                toast("Enter a template name");
-                return;
-            }
-            dlgRef[0].dismiss();
-            try {
-                JSONObject tpls = hmaConfig.optJSONObject("templates");
-                if (tpls == null) {
-                    tpls = new JSONObject();
-                    hmaConfig.put("templates", tpls);
-                }
-                if (existingName != null && !existingName.equals(newName)) {
-                    tpls.remove(existingName);
-                }
-                JSONObject item = new JSONObject();
-                item.put("appList", new JSONArray(picked));
-                tpls.put(newName, item);
-                saveHmaConfigAsync("", "Saved template " + newName);
-            } catch (Throwable t) {
-                toast("Save failed: " + t.getMessage());
-            }
-        });
-        inner.addView(actions);
-        dlgRef[0] = sheet(inner);
-    }
-
-    // -------------------------------------------------------------------------
     // Shared Sheet & Widget Helpers
     // -------------------------------------------------------------------------
 
@@ -4013,29 +2070,6 @@ public final class MainActivity extends Activity {
         parent.addView(hdr);
     }
 
-    private CheckBox checkRow(LinearLayout parent, String title, String subtitle, boolean checked) {
-        LinearLayout container = new LinearLayout(this);
-        container.setGravity(Gravity.CENTER_VERTICAL);
-        container.setMinimumHeight(dp(60));
-        container.setPadding(dp(20), dp(10), dp(20), dp(10));
-        container.setBackground(ripple());
-
-        LinearLayout txt = new LinearLayout(this);
-        txt.setOrientation(LinearLayout.VERTICAL);
-        txt.addView(text(title, 15.0f, cOnSurface, false));
-        txt.addView(text(subtitle, 12.0f, cOnSurfaceVar, false));
-        container.addView(txt, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        CheckBox cb = new CheckBox(this);
-        cb.setChecked(checked);
-        cb.setButtonTintList(ColorStateList.valueOf(cPrimary));
-        container.addView(cb);
-        container.setOnClickListener(v -> cb.toggle());
-        parent.addView(container);
-        return cb;
-    }
-
     private LinearLayout sheetActionBar(
             boolean showRemove, Runnable onRemove, Runnable onCancel, Runnable onSave) {
         LinearLayout bar = new LinearLayout(this);
@@ -4049,19 +2083,6 @@ public final class MainActivity extends Activity {
         Button save = button("Save", BTN_FILLED, cOnPrimary, v -> onSave.run());
         bar.addView(save, gapBefore(save, dp(8)));
         return bar;
-    }
-
-    private static Set<String> jsonArrayToSet(JSONArray arr) {
-        Set<String> out = new LinkedHashSet<>();
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                String v = arr.optString(i, "").trim();
-                if (!v.isEmpty()) {
-                    out.add(v);
-                }
-            }
-        }
-        return out;
     }
 
     private Dialog sheet(View content) {
@@ -4139,10 +2160,6 @@ public final class MainActivity extends Activity {
 
     private static final int BTN_TEXT = 0, BTN_TONAL = 1, BTN_FILLED = 2;
 
-    private Button textButton(String title, int color, View.OnClickListener listener) {
-        return button(title, BTN_TEXT, color, listener);
-    }
-
     /** Buttons share one height, padding and radius; the kind sets only the fill. */
     private Button button(String title, int kind, int textColor, View.OnClickListener listener) {
         Button b = new Button(this);
@@ -4172,19 +2189,6 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
         lp.leftMargin = px;
         return lp;
-    }
-
-    private void savePifAndRestart(final String propText, final String okMessage) {
-        work(() -> {
-            final PifServiceClient.OpResult res = PifServiceClient.setPifConfig(propText);
-            if (res.ok) {
-                PifServiceClient.restartTargets();
-            }
-            mainHandler.post(() -> {
-                applied(res.ok, res.ok ? okMessage : res.message);
-                refreshStatus();
-            });
-        });
     }
 
     private void toast(String msg) {

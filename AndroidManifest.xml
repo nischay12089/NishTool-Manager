@@ -1,22 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.nishtools"
-    android:versionCode="14"
-    android:versionName="2.1">
+    android:versionCode="15"
+    android:versionName="2.2">
 
     <uses-sdk
         android:minSdkVersion="33"
         android:targetSdkVersion="36" />
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Android 11+ package visibility: without it the Games app picker sees almost no installed apps. -->
+    <!-- Android 11+ package visibility: without it the app picker sees almost no installed apps. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Thermal tab: foreground-game detection for touch game mode, granted by
          privapp-permissions-nishtools.xml (no user step). -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
-    <!-- Integrity tab: the Yasvara framework's Settings.Secure keys and its yasvara_attestation service -->
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
-    <uses-permission android:name="yasvara.permission.WRITE_ATTESTATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- battery stats notification (asked once from MainActivity) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
