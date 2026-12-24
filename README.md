@@ -1,37 +1,104 @@
 # NishTools
 
-Thermal, charging, game touch and monitoring app, installed as `/system/priv-app/NishTools/NishTools.apk`.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Language: Java](https://img.shields.io/badge/Language-Java-orange.svg)
+![Platform: Android 13+](https://img.shields.io/badge/Platform-Android%2013%2B-green.svg)
 
-## Thermal tab
+A system app for thermal profiles, charging control, game touch tuning and live hardware monitoring.
+It runs as a privileged app and does not need root access.
 
-Works with the Nish-thermalizer daemon. No root: the app runs as `priv_app`.
+## Features
 
-- **Thermal profile.** Choose one of:
-  - Auto (follows the system power mode)
-  - Balanced, Performance or Battery saver (these change the power mode, so per-scene variants still apply)
-  - No limits (sconfig 6) or Gaming (sconfig 18)
-  - any sconfig that has a profile file
+| Section | What it offers |
+|---|---|
+| **Monitor** | Live CPU and GPU load, frequency and temperature, with history graphs |
+| **Battery** | Live current, temperature and level, a charging speed selector, a custom current limit and a charge-level limit |
+| **Thermal** | Auto, Balanced, Performance, Battery, No limits, Gaming and custom profiles, plus per-app scenes |
+| **Touch** | Touch game mode, sampling rate and sensitivity tuning for each game |
 
-  A fixed profile applies while the screen is on and is dropped while it is off.
-- **Per-app scenes.** Pin an app to a built-in scene or a fixed sconfig. Pins go into scene.json ahead of the
-  built-in rules. The file is written to `/data/user_de/0/com.android.nishtools/files/scene.json`, which
-  `mi_thermald` reads directly. It runs as an `mlstrustedsubject` and may already read `privapp_data_file`.
-- **Game touch.** A port of NotGameTurbo, driving the Xiaomi `vendor.xiaomi.hw.touchfeature.ITouchFeature/default`
-  HAL with these modes: game mode, super report rate, panel rotation, the five tuning sliders and the expert
-  preset. It turns on by itself for every built-in game and for any app you add. `GameService` checks the
-  foreground app every 2 s. `BootReceiver` starts it at boot, and `sysconfig-nishtools.xml` (power-save allowlist) keeps it running. NishTools is deliberately not `persistent`: persistent apps cannot be updated with `adb install`.
+Also included:
 
-Device requirements:
-- `privapp-permissions-nishtools.xml` in `/system/etc/permissions/`, which grants `PACKAGE_USAGE_STATS`, and `sysconfig-nishtools.xml` in `/system/etc/sysconfig/`.
-- The `priv_app` touchfeature rules in the vendor policy (Nish-thermalizer `deploy/thermal_clients_sepolicy.cil`).
-- `assets/scene.json` is a copy of Nish-thermalizer `deploy/scene.json`. The app falls back to it when it
-  can't read `/vendor/etc/scene.json`, so keep the two in sync.
+- Control Center tiles for charging speed and thermal profile
+- A notification with battery drain, screen time and deep sleep since the last charge
+- A USB debugging switch
+- Light and dark themes
 
-## Build
+## Requirements
+
+- Android 13 or later. Developed and tested on ColorOS 17.
+- Installation as a privileged system app
+- [Nish-thermalized](https://github.com/nischay12089/Nish-thermalized) for thermal profiles, per-app scenes and
+  charging control
+- The Xiaomi touch HAL (`vendor.xiaomi.hw.touchfeature`) for game touch
+- A ROM init script that handles `persist.sys.nischaydebug` for the USB debugging switch
+
+## Building
+
+Requirements:
+
+- Windows with PowerShell
+- Android Studio, which provides the Java tools
+- Android SDK Platform 36.1 and Build Tools 36.0.0
+
+The build signs the APK with `pifmanager.jks`, which is not part of the repository. To create your own key, run
+this in the project folder:
+
+```powershell
+keytool -genkeypair -keystore pifmanager.jks -alias nishtools -keyalg RSA -keysize 2048 -validity 10000 -storepass android -dname "CN=NishTools"
+```
+
+Then build:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-This needs `pifmanager.jks`, which is not in git, in this folder, because `system_server` checks the APK's
-signing certificate. The output goes to `out/system/`.
+The APK and its permission files are written to `out\system`.
+
+## Installation
+
+Copy the build output to the system partition, then reboot:
+
+| File | Destination |
+|---|---|
+| `NishTools.apk` | `/system/priv-app/NishTools/` |
+| `privapp-permissions-nishtools.xml` | `/system/etc/permissions/` |
+| `sysconfig-nishtools.xml` | `/system/etc/sysconfig/` |
+
+> **Warning**
+> Always install the permission file together with the APK. Without it, some ROMs do not boot.
+
+The app also needs the SELinux rules from `deploy/thermal_clients_sepolicy.cil` in Nish-thermalized.
+
+`tools/make_module_zip.py` can package the app, the daemon and the rules as a KernelSU or Magisk module, or as a
+set of files for manual installation with `--manual`. It expects this repository in a folder named `app`:
+
+```powershell
+python tools\make_module_zip.py NishTools.zip <folder containing app> <Nish-thermalized folder>
+```
+
+## Project structure
+
+| Path | Contents |
+|---|---|
+| `src` | Application source |
+| `res` | Icons, themes and strings |
+| `assets` | Default scene configuration |
+| `tools` | Packaging and icon scripts |
+
+## Disclaimer
+
+This app changes thermal and charging behaviour. Use it at your own risk; the author is not responsible for
+damage to your device. The project is not affiliated with Google, OPPO or Xiaomi.
+
+## Credits
+
+Game touch is based on [NotGameTurbo](https://github.com/AdarshGrewal/android_packages_apps_NotGameTurbo) by
+Adarsh Grewal.
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+`GameService.java` and `TouchFeature.java` are derived from NotGameTurbo and remain under the
+[Apache License 2.0](LICENSES/Apache-2.0.txt).

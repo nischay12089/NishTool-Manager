@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: The LineageOS Project
+ * SPDX-FileCopyrightText: 2026 Nischay (nischay12089)
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Derived from NotGameTurbo (github.com/AdarshGrewal/android_packages_apps_NotGameTurbo), ported to Java and modified.
+ */
 package com.android.nishtools;
 
 import android.os.IBinder;
