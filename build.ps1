@@ -24,14 +24,21 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 $src = @(Get-ChildItem "$Build\gen", "$App\src" -Recurse -Filter "*.java" | ForEach-Object { $_.FullName })
-& "$Jbr\javac.exe" --release 17 -encoding UTF-8 -classpath $AndroidJar -d "$Build\classes" @src
-if ($LASTEXITCODE -ne 0) { throw "javac failed" }
+# javac notes/warnings go to stderr; ErrorActionPreference=Stop would make them fatal, so relax it for this call only.
+$eapJavac = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+& "$Jbr\javac.exe" --release 17 -encoding UTF-8 -classpath $AndroidJar -d "$Build\classes" @src 2>"$Build\javac.log"
+$ErrorActionPreference = $eapJavac
+if ($LASTEXITCODE -ne 0) { Get-Content "$Build\javac.log" -ErrorAction SilentlyContinue; throw "javac failed" }
 $classes = @(Get-ChildItem "$Build\classes" -Recurse -Filter "*.class" | ForEach-Object { $_.FullName })
 & "$Jbr\java.exe" -cp "$BuildTools\lib\d8.jar" com.android.tools.r8.D8 --release --min-api 33 --lib $AndroidJar --output "$Build\dex" @classes
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
-python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'a').write(sys.argv[2], 'classes.dex', zipfile.ZIP_DEFLATED)" "$Build\unaligned.apk" "$Build\dex\classes.dex"
-if ($LASTEXITCODE -ne 0) { throw "adding classes.dex failed" }
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open("$Build\unaligned.apk", [System.IO.Compression.ZipArchiveMode]::Update)
+$old = $zip.GetEntry("classes.dex"); if ($old) { $old.Delete() }
+[System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$Build\dex\classes.dex", "classes.dex", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+$zip.Dispose()
 & (Join-Path $BuildTools "zipalign.exe") -f -p 4 "$Build\unaligned.apk" "$Build\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
