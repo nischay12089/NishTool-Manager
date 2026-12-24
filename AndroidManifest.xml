@@ -19,6 +19,9 @@
     <!-- the app draws the wallpaper itself (instant on every launch path); either one lets it read it -->
     <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Spoof tab: writes the spoof_* Settings.Secure keys the patched framework reads.
+         Granted by privapp-permissions-nishtools.xml (priv-app, no user step). -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- Not android:persistent: persistent apps can never be updated with adb install.
          BootReceiver starts GameService; sysconfig-nishtools.xml (allow-in-power-save) keeps it running. -->

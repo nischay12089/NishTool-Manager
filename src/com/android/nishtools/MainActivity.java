@@ -80,9 +80,10 @@ public final class MainActivity extends Activity {
     private static final int NAV_PAD = 6;
     private int tabW = 80; // set in buildUi so the few tabs fill the bar
 
-    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "About" };
+    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "Spoof", "About" };
     private static final int[] TAB_ICONS = {
-            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch, R.drawable.ic_tab_info };
+            R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch,
+            R.drawable.ic_key, R.drawable.ic_tab_info };
     private static final int TAB_MONITOR = 0;
     private static final int TAB_BATTERY = 1;
 
@@ -90,6 +91,34 @@ public final class MainActivity extends Activity {
     private static final String[] USB_DEBUG_TOGGLE = {
             KEY_USB_DEBUG, "USB debugging", "Applies live"
     };
+
+    // Spoof tab: the 8 Settings.Secure keys the patched framework's AxSpoofManagerService observes
+    // (verified against services-smali/.../AxSpoofManagerService.smali).
+    private static final String KEY_PIF_CONFIG = "spoof_pif_config";
+    private static final String KEY_PIF_PHOTOS = "spoof_pif_photos";
+    private static final String KEY_PIF_NETFLIX = "spoof_pif_netflix";
+    private static final String KEY_PIF_SNAPCHAT = "spoof_pif_snapchat";
+    private static final String KEY_TS_KEYBOX = "spoof_trickystore_keybox";
+    private static final String KEY_TS_PATCH = "spoof_trickystore_patch";
+    private static final String KEY_TS_TARGET = "spoof_trickystore_target";
+    private static final String KEY_GAMEPROPS = "spoof_gameprops_config";
+
+    // Flags that live inside spoof_pif_config. Names are the camelCase keys PlayIntegritySpoofService
+    // .processKeyValue actually matches (NOT the snake_case in REPORT.md §5); defaults equal the engine's
+    // own pre-parse defaults, so a flag is only persisted when the user overrides it. VERBOSE_LOGS is an
+    // int (parseInt) — written as 1/0, read as >0.
+    private static final String[] PIF_FLAG_KEYS = {
+            "spoofBuild", "spoofProps", "spoofProvider", "spoofSignature",
+            "spoofVendingBuild", "spoofVendingSdk", "DEBUG", "VERBOSE_LOGS" };
+    private static final boolean[] PIF_FLAG_DEF = { true, true, false, false, true, false, false, false };
+    private static final String[] PIF_FLAG_LABELS = {
+            "Spoof Build fields", "Spoof system properties", "Spoof KeyStore provider", "Spoof package signature",
+            "Spoof Play Store build", "Spoof Play Store SDK", "Debug", "Verbose logs" };
+    private static final String[] PIF_FLAG_SUBS = {
+            "Apply the fingerprint and Build.* values", "Override ro.* props from the config",
+            "Install the PIF security provider", "Report the stock signing certificate",
+            "Build fields inside com.android.vending", "SDK level inside com.android.vending",
+            "Extra PIF debug behaviour", "Log every spoofed field to logcat" };
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -216,7 +245,10 @@ public final class MainActivity extends Activity {
         // 3. Game touch (Xiaomi touchfeature, NotGameTurbo port)
         buildTouchPage(page(root, "Game touch", null));
 
-        // 4. About
+        // 4. Spoof (Play Integrity Fix + TrickyStore + GameProps, via the 8 spoof_* Settings.Secure keys)
+        buildSpoofPage(page(root, "Spoof", "Play Integrity, TrickyStore & GameProps"));
+
+        // 5. About
         buildAbout(page(root, "About", null));
 
         // Floating glass bottom bar
@@ -1332,6 +1364,236 @@ public final class MainActivity extends Activity {
         return mode == AppOpsManager.MODE_DEFAULT
                 ? checkSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS) == PackageManager.PERMISSION_GRANTED
                 : mode == AppOpsManager.MODE_ALLOWED;
+    }
+
+    // -------------------------------------------------------------------------
+    // Spoof tab: Play Integrity Fix + TrickyStore + GameProps. Reads/writes the 8
+    // spoof_* Settings.Secure keys the patched framework consumes. The engines read
+    // these via IActivityManager binder getters (see spof/REPORT.md §2); here we only
+    // persist the keys, so the UI is useful even before the framework pair is flashed
+    // (writes just have no effect until then).
+    // -------------------------------------------------------------------------
+
+    private void buildSpoofPage(LinearLayout page) {
+        // Play Integrity config (the fingerprint/Build-fields document) and its in-config flags.
+        // The stored key is the single source of truth: the editor saves it verbatim, each flag
+        // toggle reads-parses-sets-writes it, and saving the editor re-syncs the toggles.
+        section(page, "Play Integrity Fix");
+        LinearLayout pifCard = card(page);
+        section(page, "PIF flags");
+        LinearLayout flagCard = card(page);
+
+        final Switch[] pifFlags = new Switch[PIF_FLAG_KEYS.length];
+        final boolean[] flagGuard = { false };
+        JSONObject cfg0 = tryParsePif(getSecure(KEY_PIF_CONFIG)); // null if stored text is unparseable
+        for (int i = 0; i < PIF_FLAG_KEYS.length; i++) {
+            final String fk = PIF_FLAG_KEYS[i];
+            Switch sw = toggle(flagCard, PIF_FLAG_LABELS[i], PIF_FLAG_SUBS[i]);
+            sw.setChecked(flagOn(cfg0, fk, PIF_FLAG_DEF[i])); // state before the listener, like buildTouchPage
+            sw.setOnCheckedChangeListener((b, on) -> {
+                if (flagGuard[0]) return;
+                if (!writePifFlag(fk, on)) { flagGuard[0] = true; b.setChecked(!on); flagGuard[0] = false; }
+            });
+            pifFlags[i] = sw;
+        }
+        // Filled last so afterSave can re-sync the flags; still drawn above them (card order is set above).
+        keyRow(pifCard, KEY_PIF_CONFIG, "Fingerprint / Build config",
+                "PIF JSON { \"FINGERPRINT\": \"…\", … } or key=value lines", true, null,
+                () -> syncPifFlags(pifFlags, flagGuard));
+
+        // Per-app PIF: independent keys, toggled live.
+        section(page, "Per-app spoofing");
+        LinearLayout appCard = card(page);
+        appToggle(appCard, "Google Photos", "Unlimited original-quality backup", KEY_PIF_PHOTOS, true);
+        appToggle(appCard, "Netflix", "Widevine L1 playback", KEY_PIF_NETFLIX, false);
+        appToggle(appCard, "Snapchat", "Pass device attestation", KEY_PIF_SNAPCHAT, false);
+
+        section(page, "TrickyStore");
+        LinearLayout tsCard = card(page);
+        keyRow(tsCard, KEY_TS_KEYBOX, "Keybox XML",
+                "Paste the <AndroidAttestation> keybox XML; setting it seeds default targets", true, null, null);
+        keyRow(tsCard, KEY_TS_PATCH, "Patch level",
+                "Lines like security=2024-08-05 under a [all] or [package] header (# comments ok)", true, null, null);
+        // The engine splits targets on newlines only, so fold the comma style the user may type into lines.
+        keyRow(tsCard, KEY_TS_TARGET, "Target packages",
+                "One package per line (commas ok); # for comments", true, t -> t.replace(",", "\n"), null);
+
+        section(page, "GameProps");
+        LinearLayout gpCard = card(page);
+        keyRow(gpCard, KEY_GAMEPROPS, "Per-app CPU/GPU props",
+                "JSON { \"enabled\": true, \"games\": { \"<pkg>\": { \"ro.product.model\": \"…\" } } }", true, null, null);
+    }
+
+    /** A card row that opens the shared editor sheet for one Settings.Secure key, with a live status line. */
+    private void keyRow(LinearLayout card, String key, String title, String hint, boolean mono,
+            java.util.function.Function<String, String> transform, Runnable extraAfterSave) {
+        final TextView sub = row(card, R.drawable.ic_key, title, keyStatus(getSecure(key)), cOnSurface, null);
+        View rowView = (View) sub.getParent().getParent();
+        Runnable afterSave = () -> {
+            sub.setText(keyStatus(getSecure(key)));
+            if (extraAfterSave != null) extraAfterSave.run();
+        };
+        rowView.setOnClickListener(v -> openKeyEditor(key, title, hint, mono, transform, afterSave));
+    }
+
+    private static String keyStatus(String v) {
+        return (v == null || v.trim().isEmpty()) ? "Not set — tap to edit" : "Configured — tap to edit";
+    }
+
+    /** Bottom sheet with a multiline editor for one key. In a sheet (not the page) so ADJUST_RESIZE keeps
+     *  the field above the keyboard — the activity's own inset handling ignores the IME. */
+    private void openKeyEditor(String key, String title, String hint, boolean mono,
+            java.util.function.Function<String, String> transform, Runnable afterSave) {
+        String cur = getSecure(key);
+        final EditText et = multiField(hint, cur == null ? "" : cur, mono);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sheetTitle(title));
+        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
+        eLp.setMargins(dp(20), 0, dp(20), 0);
+        wrap.addView(et, eLp);
+        final Dialog[] dlg = new Dialog[1];
+        wrap.addView(sheetActionBar(cur != null,
+                () -> { if (putSecure(key, null)) { dlg[0].dismiss(); toast("Cleared"); if (afterSave != null) afterSave.run(); } },
+                () -> dlg[0].dismiss(),
+                () -> {
+                    String t = et.getText().toString();
+                    if (transform != null) t = transform.apply(t);
+                    String store = t.trim().isEmpty() ? null : t; // blank clears the key
+                    if (putSecure(key, store)) {
+                        dlg[0].dismiss();
+                        toast(store == null ? "Cleared" : "Saved");
+                        if (afterSave != null) afterSave.run();
+                    }
+                }));
+        dlg[0] = sheet(wrap);
+    }
+
+    private EditText multiField(String hint, String value, boolean mono) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setTextSize(14.0f);
+        et.setTextColor(cOnSurface);
+        et.setHintTextColor(cOnSurfaceVar);
+        et.setBackground(rounded(withAlpha(cOnSurface, 0.07f), 16));
+        et.setPadding(dp(16), dp(12), dp(16), dp(12));
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        et.setSingleLine(false);
+        et.setMinLines(4);
+        et.setMaxLines(14); // beyond this the field scrolls internally; the sheet stays bounded
+        et.setVerticalScrollBarEnabled(true);
+        if (mono) et.setTypeface(Typeface.MONOSPACE);
+        et.setText(value); // set last, after input type, so nothing caps or reflows a long keybox
+        return et;
+    }
+
+    /** One of the three independent per-app PIF keys; toggled live ("1"/"0"), reverting on write failure. */
+    private void appToggle(LinearLayout card, String title, String sub, String key, boolean def) {
+        final boolean[] guard = { false };
+        Switch sw = toggle(card, title, sub);
+        String v = getSecure(key);
+        sw.setChecked(v == null ? def : isOn(v)); // state before the listener
+        sw.setOnCheckedChangeListener((b, on) -> {
+            if (guard[0]) return;
+            if (!putSecure(key, on ? "1" : "0")) { guard[0] = true; b.setChecked(!on); guard[0] = false; }
+        });
+    }
+
+    /** Sets one flag inside spoof_pif_config, preserving the rest. false if the stored config is
+     *  unparseable (so we never clobber a half-typed config) or the write is refused. */
+    private boolean writePifFlag(String key, boolean on) {
+        JSONObject o = tryParsePif(getSecure(KEY_PIF_CONFIG));
+        if (o == null) { toast("Config isn't valid — open it and fix the JSON first"); return false; }
+        try {
+            if ("VERBOSE_LOGS".equals(key)) {
+                o.remove("verboseLogs"); // JsonReader lets the later key win; keep a single verbose key
+                o.put(key, on ? 1 : 0);  // read via parseInt, so an int not a boolean
+            } else {
+                o.put(key, on);
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException(e); // keys are compile-time constants
+        }
+        return putSecure(KEY_PIF_CONFIG, pretty(o));
+    }
+
+    private void syncPifFlags(Switch[] flags, boolean[] guard) {
+        JSONObject o = tryParsePif(getSecure(KEY_PIF_CONFIG));
+        guard[0] = true;
+        for (int i = 0; i < flags.length; i++) flags[i].setChecked(flagOn(o, PIF_FLAG_KEYS[i], PIF_FLAG_DEF[i]));
+        guard[0] = false;
+    }
+
+    private static boolean flagOn(JSONObject o, String key, boolean def) {
+        if (o == null || !o.has(key)) return def;
+        String s = o.optString(key, "").trim();
+        if ("VERBOSE_LOGS".equals(key)) {
+            try { return Integer.parseInt(s) > 0; } catch (NumberFormatException e) { return isOn(s); }
+        }
+        return isOn(s);
+    }
+
+    private static boolean isOn(String v) {
+        return "1".equals(v) || "true".equalsIgnoreCase(v);
+    }
+
+    /** Pretty JSON for the engine's strict JsonReader; un-escape the slashes org.json adds to fingerprints. */
+    private static String pretty(JSONObject o) {
+        try { return o.toString(2).replace("\\/", "/"); }
+        catch (JSONException e) { return o.toString().replace("\\/", "/"); }
+    }
+
+    /** Current value of a spoof_* key, or null when unset. */
+    private String getSecure(String key) {
+        return Settings.Secure.getString(getContentResolver(), key);
+    }
+
+    /** Writes a spoof_* key (null clears it). Catches the SecurityException thrown until WRITE_SECURE_SETTINGS
+     *  is granted (privapp XML not yet flashed), and oversized-value RuntimeExceptions. */
+    private boolean putSecure(String key, String value) {
+        try {
+            Settings.Secure.putString(getContentResolver(), key, value);
+            return true;
+        } catch (RuntimeException e) {
+            toast("Can't write settings — flash the updated privapp permissions (WRITE_SECURE_SETTINGS) and reboot");
+            return false;
+        }
+    }
+
+    // shortcut: tryParsePif turns prop text into JSON, so toggling a flag rewrites a prop-style
+    // spoof_pif_config as JSON. Both forms are read by the engine; upgrade only if someone needs the
+    // prop format preserved byte-for-byte.
+    /** Parses spoof_pif_config into a flag-bearing object. Empty/null → {}. Returns null ONLY when the
+     *  text is a non-empty, malformed JSON object, so callers can avoid overwriting it. */
+    private JSONObject tryParsePif(String s) {
+        if (s == null) return new JSONObject();
+        String t = s.trim();
+        if (t.isEmpty()) return new JSONObject();
+        if (t.startsWith("{")) {
+            try { return new JSONObject(t); } catch (JSONException e) { return null; }
+        }
+        return propToJson(t); // key=value lines; mirrors PlayIntegritySpoofService.parseProp
+    }
+
+    private static JSONObject propToJson(String text) {
+        JSONObject o = new JSONObject();
+        for (String raw : text.split("\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String k = line.substring(0, eq).trim();
+            String v = line.substring(eq + 1).trim();
+            int h = v.indexOf('#'); // strip a trailing comment, as the engine does
+            if (h >= 0) v = v.substring(0, h).trim();
+            if (v.isEmpty()) continue;
+            try { o.put(k, v); } catch (JSONException ignored) { }
+        }
+        return o;
     }
 
     private void buildAbout(LinearLayout container) {
