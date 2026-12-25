@@ -86,62 +86,36 @@ public final class MainActivity extends Activity {
             R.drawable.ic_key, R.drawable.ic_tab_info };
     private static final int TAB_MONITOR = 0;
     private static final int TAB_BATTERY = 1;
+    private static final int TAB_SPOOF = 4;
 
     private static final String KEY_USB_DEBUG = "persist.sys.nischaydebug";
     private static final String[] USB_DEBUG_TOGGLE = {
             KEY_USB_DEBUG, "USB debugging", "Applies live"
     };
 
-    // Spoof tab: the 8 Settings.Secure keys the patched framework's AxSpoofManagerService observes
-    // (verified against services-smali/.../AxSpoofManagerService.smali).
-    private static final String KEY_PIF_CONFIG = "spoof_pif_config";
-    private static final String KEY_PIF_PHOTOS = "spoof_pif_photos";
-    private static final String KEY_PIF_NETFLIX = "spoof_pif_netflix";
-    private static final String KEY_PIF_SNAPCHAT = "spoof_pif_snapchat";
-    private static final String KEY_TS_KEYBOX = "spoof_trickystore_keybox";
-    private static final String KEY_TS_PATCH = "spoof_trickystore_patch";
-    private static final String KEY_TS_TARGET = "spoof_trickystore_target";
-    private static final String KEY_GAMEPROPS = "spoof_gameprops_config";
-
-    // Flags that live inside spoof_pif_config. Names are the camelCase keys PlayIntegritySpoofService
-    // .processKeyValue actually matches (NOT the snake_case in REPORT.md §5); defaults equal the engine's
-    // own pre-parse defaults, so a flag is only persisted when the user overrides it. VERBOSE_LOGS is an
-    // int (parseInt) — written as 1/0, read as >0.
-    private static final String[] PIF_FLAG_KEYS = {
-            "spoofBuild", "spoofProps", "spoofProvider", "spoofSignature",
-            "spoofVendingBuild", "spoofVendingSdk", "DEBUG", "VERBOSE_LOGS" };
-    private static final boolean[] PIF_FLAG_DEF = { true, true, false, false, true, false, false, false };
-    private static final String[] PIF_FLAG_LABELS = {
-            "Spoof Build fields", "Spoof system properties", "Spoof KeyStore provider", "Spoof package signature",
-            "Spoof Play Store build", "Spoof Play Store SDK", "Debug", "Verbose logs" };
-    private static final String[] PIF_FLAG_SUBS = {
-            "Apply the fingerprint and Build.* values", "Override ro.* props from the config",
-            "Install the PIF security provider", "Report the stock signing certificate",
-            "Build fields inside com.android.vending", "SDK level inside com.android.vending",
-            "Extra PIF debug behaviour", "Log every spoofed field to logcat" };
-
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Switch usbDebugSwitch;
     private final List<View> pages = new ArrayList<>();
-    private ListView profileListView;
+    ListView pageList; // the list of a page that is not a ScrollView: it scrolls on under the floating bar
+    private final SpoofScreens spoof = new SpoofScreens(this);
     private final ImageView[] tabIcons = new ImageView[TAB_LABELS.length];
     private final TextView[] tabLabels = new TextView[TAB_LABELS.length];
 
-    private int cBg;
-    private int cSurface;
-    private int cOnSurface;
-    private int cOnSurfaceVar;
-    private int cPrimary;
-    private int cOnPrimary;
-    private int cTertiary;
+    int cBg;
+    int cSurface;
+    int cOnSurface;
+    int cOnSurfaceVar;
+    int cPrimary;
+    int cOnPrimary;
+    int cTertiary;
     private int cSurfaceVar;
     private int cPrimaryContainer;
     private int cOnPrimaryContainer;
     private int cOutline;
-    private int cError;
-    private int cSuccess;
-    private boolean night;
+    int cError;
+    int cSuccess;
+    boolean night;
     private TouchSpotlight spotlight;
     private FrameLayout rootView;
     private Bitmap wallBitmap;
@@ -155,6 +129,7 @@ public final class MainActivity extends Activity {
     private int currentTab = 0;
     private int busy;
     private Insets insets;
+    private int keyboard; // its height while it is up, else 0
     private boolean syncingSwitches;
     private LinearLayout thermalTiles;
 
@@ -245,8 +220,8 @@ public final class MainActivity extends Activity {
         // 3. Game touch (Xiaomi touchfeature, NotGameTurbo port)
         buildTouchPage(page(root, "Game touch", null));
 
-        // 4. Spoof (Play Integrity Fix + TrickyStore + GameProps, via the 8 spoof_* Settings.Secure keys)
-        buildSpoofPage(page(root, "Spoof", "Play Integrity, TrickyStore & GameProps"));
+        // 4. Spoof (Play Integrity Fix, TrickyStore and Game spoofing, each a screen of its own)
+        pages.add(spoof.attach(root));
 
         // 5. About
         buildAbout(page(root, "About", null));
@@ -279,14 +254,17 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // bar = screen minus its 12dp side margins and the row padding, shared by the tabs
-        tabW = Math.max(64, (getResources().getConfiguration().screenWidthDp - 24 - 2 * NAV_PAD) / TAB_LABELS.length);
+        tabW = Math.max(54, (getResources().getConfiguration().screenWidthDp - 24 - 2 * NAV_PAD) / TAB_LABELS.length);
         for (int i = 0; i < TAB_LABELS.length; i++) {
             final int tabIdx = i;
             LinearLayout tabItem = new LinearLayout(this);
             tabItem.setOrientation(LinearLayout.VERTICAL);
             tabItem.setGravity(Gravity.CENTER);
             tabItem.setSoundEffectsEnabled(false);
-            tabItem.setOnClickListener(v -> selectTab(tabIdx));
+            tabItem.setOnClickListener(v -> {
+                if (tabIdx == TAB_SPOOF && currentTab == tabIdx) spoof.home();
+                selectTab(tabIdx);
+            });
             tabItem.setStateListAnimator(pressScale(0.92f));
 
             tabIcons[i] = new ImageView(this);
@@ -313,6 +291,7 @@ public final class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener((v, windowInsets) -> {
             insets = windowInsets.getInsets(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            keyboard = windowInsets.getInsets(WindowInsets.Type.ime()).bottom;
             padPages();
             return WindowInsets.CONSUMED;
         });
@@ -342,6 +321,14 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout page(FrameLayout parent, String title, String subtitle) {
+        LinearLayout content = scroller(parent);
+        pages.add((View) content.getParent());
+        pageHeader(content, title, subtitle);
+        return content;
+    }
+
+    /** Adds a scrolling page to the parent and returns the column its content goes into. */
+    LinearLayout scroller(FrameLayout parent) {
         ScrollView sv = new ScrollView(this);
         // content never slides under the status bar or the floating bar: both stay plain glass over the
         // wallpaper (Android cannot blur the app's own content behind a view); edges fade softly instead
@@ -353,12 +340,10 @@ public final class MainActivity extends Activity {
         sv.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(sv);
-        pages.add(sv);
-        pageHeader(content, title, subtitle);
         return content;
     }
 
-    private void pageHeader(LinearLayout content, String title, String subtitle) {
+    void pageHeader(LinearLayout content, String title, String subtitle) {
         TextView titleView = text(title, 32.0f, cOnSurface, false);
         bold(titleView);
         titleView.setLetterSpacing(-0.01f);
@@ -371,7 +356,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void padPages() {
+    void padPages() {
         if (insets == null) {
             return;
         }
@@ -379,8 +364,10 @@ public final class MainActivity extends Activity {
         bottom.setPadding(insets.left + dp(12), 0, insets.right + dp(12), insets.bottom + dp(8));
         navScroll.getLayoutParams().height = dp(72);
         navScroll.requestLayout();
-        int navSpace = dp(72) + insets.bottom + dp(16); // pages stop 8dp above the bar
-        for (View p : pages) {
+        // pages stop 8dp above the bar, or above the keyboard
+        int navSpace = Math.max(dp(72) + insets.bottom + dp(16), keyboard + dp(8));
+        for (View page : pages) {
+            View p = screenOf(page);
             if (p instanceof ScrollView) {
                 p.setPadding(0, insets.top, 0, navSpace);
                 ((ScrollView) p).getChildAt(0).setPadding(dp(16) + insets.left, 0, dp(16) + insets.right, dp(8));
@@ -388,34 +375,37 @@ public final class MainActivity extends Activity {
                 p.setPadding(dp(16) + insets.left, insets.top, dp(16) + insets.right, 0);
             }
         }
-        if (profileListView != null) profileListView.setPadding(0, 0, 0, navSpace);
+        if (pageList != null) pageList.setPadding(0, 0, 0, navSpace);
+    }
+
+    /** What a page shows: itself, or for the Spoof tab the screen that is open in its frame. */
+    private static View screenOf(View page) {
+        return page instanceof ScrollView ? page : ((ViewGroup) page).getChildAt(0);
+    }
+
+    /** Header, sections and cards rise in one after another. */
+    void enter(View page) {
+        View p = screenOf(page);
+        ViewGroup g = (ViewGroup) (p instanceof ScrollView ? ((ScrollView) p).getChildAt(0) : p);
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            c.animate().cancel();
+            if (i > 12) {
+                c.setAlpha(1.0f);
+                c.setTranslationY(0.0f);
+                continue;
+            }
+            c.setAlpha(0.0f);
+            c.setTranslationY(dp(14));
+            c.animate().alpha(1.0f).translationY(0.0f).setStartDelay(i * 24L).setDuration(340L)
+                    .setInterpolator(EASE).start();
+        }
     }
 
     private void selectTab(int idx) {
         float targetX = dp(NAV_PAD) + (dp(tabW) * idx) + dp((tabW - 64) / 2);
         if (idx != currentTab) {
-            View p = pages.get(idx);
-            View content = p instanceof ScrollView ? ((ScrollView) p).getChildAt(0) : null;
-            if (content instanceof ViewGroup) {
-                // header, sections and cards rise in one after another
-                ViewGroup g = (ViewGroup) content;
-                for (int i = 0; i < g.getChildCount(); i++) {
-                    View c = g.getChildAt(i);
-                    c.animate().cancel();
-                    if (i > 12) {
-                        c.setAlpha(1.0f);
-                        c.setTranslationY(0.0f);
-                        continue;
-                    }
-                    c.setAlpha(0.0f);
-                    c.setTranslationY(dp(14));
-                    c.animate().alpha(1.0f).translationY(0.0f).setStartDelay(i * 24L).setDuration(340L)
-                            .setInterpolator(EASE).start();
-                }
-            } else {
-                p.setAlpha(0.0f);
-                p.animate().alpha(1.0f).setDuration(240L).setInterpolator(EASE).start();
-            }
+            enter(pages.get(idx));
             navPill.animate().translationX(targetX).setDuration(420L)
                     .setInterpolator(new OvershootInterpolator(1.0f)).start();
             currentTab = idx;
@@ -434,6 +424,7 @@ public final class MainActivity extends Activity {
             tabLabels[i].setTextColor(active ? cOnSurface : cOnSurfaceVar);
             ((View) tabIcons[i].getParent()).setSelected(active);
         }
+        spoof.setVisible(idx == TAB_SPOOF);
         startMonitor();
     }
 
@@ -1230,7 +1221,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Segmented control: one choice of a few, the chosen segment in ink. mode[0] holds the index. */
-    private View segmented(LinearLayout parent, String[] labels, int[] mode,
+    View segmented(LinearLayout parent, String[] labels, int[] mode,
             java.util.function.IntConsumer onPick) {
         LinearLayout bar = new LinearLayout(this);
         bar.setBackground(rounded(veil(0.07f), 14));
@@ -1366,236 +1357,6 @@ public final class MainActivity extends Activity {
                 : mode == AppOpsManager.MODE_ALLOWED;
     }
 
-    // -------------------------------------------------------------------------
-    // Spoof tab: Play Integrity Fix + TrickyStore + GameProps. Reads/writes the 8
-    // spoof_* Settings.Secure keys the patched framework consumes. The engines read
-    // these via IActivityManager binder getters (see spof/REPORT.md §2); here we only
-    // persist the keys, so the UI is useful even before the framework pair is flashed
-    // (writes just have no effect until then).
-    // -------------------------------------------------------------------------
-
-    private void buildSpoofPage(LinearLayout page) {
-        // Play Integrity config (the fingerprint/Build-fields document) and its in-config flags.
-        // The stored key is the single source of truth: the editor saves it verbatim, each flag
-        // toggle reads-parses-sets-writes it, and saving the editor re-syncs the toggles.
-        section(page, "Play Integrity Fix");
-        LinearLayout pifCard = card(page);
-        section(page, "PIF flags");
-        LinearLayout flagCard = card(page);
-
-        final Switch[] pifFlags = new Switch[PIF_FLAG_KEYS.length];
-        final boolean[] flagGuard = { false };
-        JSONObject cfg0 = tryParsePif(getSecure(KEY_PIF_CONFIG)); // null if stored text is unparseable
-        for (int i = 0; i < PIF_FLAG_KEYS.length; i++) {
-            final String fk = PIF_FLAG_KEYS[i];
-            Switch sw = toggle(flagCard, PIF_FLAG_LABELS[i], PIF_FLAG_SUBS[i]);
-            sw.setChecked(flagOn(cfg0, fk, PIF_FLAG_DEF[i])); // state before the listener, like buildTouchPage
-            sw.setOnCheckedChangeListener((b, on) -> {
-                if (flagGuard[0]) return;
-                if (!writePifFlag(fk, on)) { flagGuard[0] = true; b.setChecked(!on); flagGuard[0] = false; }
-            });
-            pifFlags[i] = sw;
-        }
-        // Filled last so afterSave can re-sync the flags; still drawn above them (card order is set above).
-        keyRow(pifCard, KEY_PIF_CONFIG, "Fingerprint / Build config",
-                "PIF JSON { \"FINGERPRINT\": \"…\", … } or key=value lines", true, null,
-                () -> syncPifFlags(pifFlags, flagGuard));
-
-        // Per-app PIF: independent keys, toggled live.
-        section(page, "Per-app spoofing");
-        LinearLayout appCard = card(page);
-        appToggle(appCard, "Google Photos", "Unlimited original-quality backup", KEY_PIF_PHOTOS, true);
-        appToggle(appCard, "Netflix", "Widevine L1 playback", KEY_PIF_NETFLIX, false);
-        appToggle(appCard, "Snapchat", "Pass device attestation", KEY_PIF_SNAPCHAT, false);
-
-        section(page, "TrickyStore");
-        LinearLayout tsCard = card(page);
-        keyRow(tsCard, KEY_TS_KEYBOX, "Keybox XML",
-                "Paste the <AndroidAttestation> keybox XML; setting it seeds default targets", true, null, null);
-        keyRow(tsCard, KEY_TS_PATCH, "Patch level",
-                "Lines like security=2024-08-05 under a [all] or [package] header (# comments ok)", true, null, null);
-        // The engine splits targets on newlines only, so fold the comma style the user may type into lines.
-        keyRow(tsCard, KEY_TS_TARGET, "Target packages",
-                "One package per line (commas ok); # for comments", true, t -> t.replace(",", "\n"), null);
-
-        section(page, "GameProps");
-        LinearLayout gpCard = card(page);
-        keyRow(gpCard, KEY_GAMEPROPS, "Per-app CPU/GPU props",
-                "JSON { \"enabled\": true, \"games\": { \"<pkg>\": { \"ro.product.model\": \"…\" } } }", true, null, null);
-    }
-
-    /** A card row that opens the shared editor sheet for one Settings.Secure key, with a live status line. */
-    private void keyRow(LinearLayout card, String key, String title, String hint, boolean mono,
-            java.util.function.Function<String, String> transform, Runnable extraAfterSave) {
-        final TextView sub = row(card, R.drawable.ic_key, title, keyStatus(getSecure(key)), cOnSurface, null);
-        View rowView = (View) sub.getParent().getParent();
-        Runnable afterSave = () -> {
-            sub.setText(keyStatus(getSecure(key)));
-            if (extraAfterSave != null) extraAfterSave.run();
-        };
-        rowView.setOnClickListener(v -> openKeyEditor(key, title, hint, mono, transform, afterSave));
-    }
-
-    private static String keyStatus(String v) {
-        return (v == null || v.trim().isEmpty()) ? "Not set — tap to edit" : "Configured — tap to edit";
-    }
-
-    /** Bottom sheet with a multiline editor for one key. In a sheet (not the page) so ADJUST_RESIZE keeps
-     *  the field above the keyboard — the activity's own inset handling ignores the IME. */
-    private void openKeyEditor(String key, String title, String hint, boolean mono,
-            java.util.function.Function<String, String> transform, Runnable afterSave) {
-        String cur = getSecure(key);
-        final EditText et = multiField(hint, cur == null ? "" : cur, mono);
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.addView(sheetTitle(title));
-        LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        eLp.setMargins(dp(20), 0, dp(20), 0);
-        wrap.addView(et, eLp);
-        final Dialog[] dlg = new Dialog[1];
-        wrap.addView(sheetActionBar(cur != null,
-                () -> { if (putSecure(key, null)) { dlg[0].dismiss(); toast("Cleared"); if (afterSave != null) afterSave.run(); } },
-                () -> dlg[0].dismiss(),
-                () -> {
-                    String t = et.getText().toString();
-                    if (transform != null) t = transform.apply(t);
-                    String store = t.trim().isEmpty() ? null : t; // blank clears the key
-                    if (putSecure(key, store)) {
-                        dlg[0].dismiss();
-                        toast(store == null ? "Cleared" : "Saved");
-                        if (afterSave != null) afterSave.run();
-                    }
-                }));
-        dlg[0] = sheet(wrap);
-    }
-
-    private EditText multiField(String hint, String value, boolean mono) {
-        EditText et = new EditText(this);
-        et.setHint(hint);
-        et.setTextSize(14.0f);
-        et.setTextColor(cOnSurface);
-        et.setHintTextColor(cOnSurfaceVar);
-        et.setBackground(rounded(withAlpha(cOnSurface, 0.07f), 16));
-        et.setPadding(dp(16), dp(12), dp(16), dp(12));
-        et.setGravity(Gravity.TOP | Gravity.START);
-        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        et.setSingleLine(false);
-        et.setMinLines(4);
-        et.setMaxLines(14); // beyond this the field scrolls internally; the sheet stays bounded
-        et.setVerticalScrollBarEnabled(true);
-        if (mono) et.setTypeface(Typeface.MONOSPACE);
-        et.setText(value); // set last, after input type, so nothing caps or reflows a long keybox
-        return et;
-    }
-
-    /** One of the three independent per-app PIF keys; toggled live ("1"/"0"), reverting on write failure. */
-    private void appToggle(LinearLayout card, String title, String sub, String key, boolean def) {
-        final boolean[] guard = { false };
-        Switch sw = toggle(card, title, sub);
-        String v = getSecure(key);
-        sw.setChecked(v == null ? def : isOn(v)); // state before the listener
-        sw.setOnCheckedChangeListener((b, on) -> {
-            if (guard[0]) return;
-            if (!putSecure(key, on ? "1" : "0")) { guard[0] = true; b.setChecked(!on); guard[0] = false; }
-        });
-    }
-
-    /** Sets one flag inside spoof_pif_config, preserving the rest. false if the stored config is
-     *  unparseable (so we never clobber a half-typed config) or the write is refused. */
-    private boolean writePifFlag(String key, boolean on) {
-        JSONObject o = tryParsePif(getSecure(KEY_PIF_CONFIG));
-        if (o == null) { toast("Config isn't valid — open it and fix the JSON first"); return false; }
-        try {
-            if ("VERBOSE_LOGS".equals(key)) {
-                o.remove("verboseLogs"); // JsonReader lets the later key win; keep a single verbose key
-                o.put(key, on ? 1 : 0);  // read via parseInt, so an int not a boolean
-            } else {
-                o.put(key, on);
-            }
-        } catch (JSONException e) {
-            throw new IllegalStateException(e); // keys are compile-time constants
-        }
-        return putSecure(KEY_PIF_CONFIG, pretty(o));
-    }
-
-    private void syncPifFlags(Switch[] flags, boolean[] guard) {
-        JSONObject o = tryParsePif(getSecure(KEY_PIF_CONFIG));
-        guard[0] = true;
-        for (int i = 0; i < flags.length; i++) flags[i].setChecked(flagOn(o, PIF_FLAG_KEYS[i], PIF_FLAG_DEF[i]));
-        guard[0] = false;
-    }
-
-    private static boolean flagOn(JSONObject o, String key, boolean def) {
-        if (o == null || !o.has(key)) return def;
-        String s = o.optString(key, "").trim();
-        if ("VERBOSE_LOGS".equals(key)) {
-            try { return Integer.parseInt(s) > 0; } catch (NumberFormatException e) { return isOn(s); }
-        }
-        return isOn(s);
-    }
-
-    private static boolean isOn(String v) {
-        return "1".equals(v) || "true".equalsIgnoreCase(v);
-    }
-
-    /** Pretty JSON for the engine's strict JsonReader; un-escape the slashes org.json adds to fingerprints. */
-    private static String pretty(JSONObject o) {
-        try { return o.toString(2).replace("\\/", "/"); }
-        catch (JSONException e) { return o.toString().replace("\\/", "/"); }
-    }
-
-    /** Current value of a spoof_* key, or null when unset. */
-    private String getSecure(String key) {
-        return Settings.Secure.getString(getContentResolver(), key);
-    }
-
-    /** Writes a spoof_* key (null clears it). Catches the SecurityException thrown until WRITE_SECURE_SETTINGS
-     *  is granted (privapp XML not yet flashed), and oversized-value RuntimeExceptions. */
-    private boolean putSecure(String key, String value) {
-        try {
-            Settings.Secure.putString(getContentResolver(), key, value);
-            return true;
-        } catch (RuntimeException e) {
-            toast("Can't write settings — flash the updated privapp permissions (WRITE_SECURE_SETTINGS) and reboot");
-            return false;
-        }
-    }
-
-    // shortcut: tryParsePif turns prop text into JSON, so toggling a flag rewrites a prop-style
-    // spoof_pif_config as JSON. Both forms are read by the engine; upgrade only if someone needs the
-    // prop format preserved byte-for-byte.
-    /** Parses spoof_pif_config into a flag-bearing object. Empty/null → {}. Returns null ONLY when the
-     *  text is a non-empty, malformed JSON object, so callers can avoid overwriting it. */
-    private JSONObject tryParsePif(String s) {
-        if (s == null) return new JSONObject();
-        String t = s.trim();
-        if (t.isEmpty()) return new JSONObject();
-        if (t.startsWith("{")) {
-            try { return new JSONObject(t); } catch (JSONException e) { return null; }
-        }
-        return propToJson(t); // key=value lines; mirrors PlayIntegritySpoofService.parseProp
-    }
-
-    private static JSONObject propToJson(String text) {
-        JSONObject o = new JSONObject();
-        for (String raw : text.split("\n")) {
-            String line = raw.trim();
-            if (line.isEmpty() || line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq <= 0) continue;
-            String k = line.substring(0, eq).trim();
-            String v = line.substring(eq + 1).trim();
-            int h = v.indexOf('#'); // strip a trailing comment, as the engine does
-            if (h >= 0) v = v.substring(0, h).trim();
-            if (v.isEmpty()) continue;
-            try { o.put(k, v); } catch (JSONException ignored) { }
-        }
-        return o;
-    }
-
     private void buildAbout(LinearLayout container) {
         LinearLayout hero = card(container);
         hero.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
@@ -1696,7 +1457,7 @@ public final class MainActivity extends Activity {
     }
 
     /** A translucent fill for things that sit on glass (badges, tiles, wells). */
-    private int veil(float alpha) {
+    int veil(float alpha) {
         return withAlpha(cOnSurface, night ? alpha : alpha * 0.8f);
     }
 
@@ -1765,6 +1526,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         startMonitor();
+        if (currentTab == TAB_SPOOF) spoof.render(); // the values may have changed outside the app
         syncFromConfig();
         // Changed while the app sat in the background (usually the colours listener has already swapped it):
         // read it here, before the window is shown again, so the old wallpaper never appears. The check is a
@@ -1775,11 +1537,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static int withAlpha(int color, float alpha) {
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (result == RESULT_OK && data != null && data.getData() != null) spoof.picked(code, data.getData());
+    }
+
+    static int withAlpha(int color, float alpha) {
         return (color & 0x00FFFFFF) | (Math.round(alpha * 255.0f) << 24);
     }
 
-    private GradientDrawable rounded(int color, int radiusDp) {
+    GradientDrawable rounded(int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
         d.setCornerRadius(dp(radiusDp));
@@ -1793,7 +1561,7 @@ public final class MainActivity extends Activity {
                 new ColorDrawable(Color.WHITE));
     }
 
-    private TextView text(CharSequence s, float sp, int color, boolean medium) {
+    TextView text(CharSequence s, float sp, int color, boolean medium) {
         TextView tv = new TextView(this);
         tv.setText(s);
         tv.setTextSize(sp);
@@ -1805,7 +1573,7 @@ public final class MainActivity extends Activity {
         return tv;
     }
 
-    private static void bold(TextView tv) {
+    static void bold(TextView tv) {
         tv.setTypeface(Typeface.create(Typeface.DEFAULT, 700, false));
         tv.setFontVariationSettings("'wght' 700");
     }
@@ -1816,7 +1584,7 @@ public final class MainActivity extends Activity {
         parent.addView(tv);
     }
 
-    private LinearLayout card(LinearLayout parent) {
+    LinearLayout card(LinearLayout parent) {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setBackground(glass(0.075f, 0.04f, 24));
@@ -1840,7 +1608,7 @@ public final class MainActivity extends Activity {
         return ld;
     }
 
-    private TextView row(LinearLayout parent, int iconRes, String title, String subtitle,
+    TextView row(LinearLayout parent, int iconRes, String title, String subtitle,
             int titleColor, View.OnClickListener listener) {
         int iconTint = (titleColor == cError) ? cError : cPrimary;
         return row(parent, badge(iconRes, iconTint), title, subtitle, titleColor, listener);
@@ -1901,7 +1669,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Material 3 switch track: 52x32 pill, primary when on, outlined surface-variant when off. */
-    private Drawable m3Track() {
+    Drawable m3Track() {
         int[][] states = { { -android.R.attr.state_enabled, android.R.attr.state_checked },
                 { -android.R.attr.state_enabled }, { android.R.attr.state_checked }, {} };
         GradientDrawable t = new GradientDrawable();
@@ -1925,7 +1693,7 @@ public final class MainActivity extends Activity {
     }
 
     /** Pressed views shrink a little and spring back: the tap is felt before anything else happens. */
-    private android.animation.StateListAnimator pressScale(float scale) {
+    android.animation.StateListAnimator pressScale(float scale) {
         android.animation.StateListAnimator sla = new android.animation.StateListAnimator();
         sla.addState(new int[] { android.R.attr.state_pressed }, scaleTo(scale, 90L));
         sla.addState(new int[0], scaleTo(1.0f, 260L));
@@ -1951,7 +1719,7 @@ public final class MainActivity extends Activity {
         return super.dispatchTouchEvent(ev);
     }
 
-    private Drawable disc(int color, int sizeDp) {
+    Drawable disc(int color, int sizeDp) {
         GradientDrawable c = new GradientDrawable();
         c.setShape(GradientDrawable.OVAL);
         c.setColor(color);
@@ -1984,7 +1752,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void showGlass(AlertDialog.Builder builder) {
+    void showGlass(AlertDialog.Builder builder) {
         AlertDialog dlg = builder.create();
         applyBlurBehind(dlg.getWindow());
         dlg.show();
@@ -2072,13 +1840,13 @@ public final class MainActivity extends Activity {
     // Searchable app picker (Thermal pins and Touch games)
     // -------------------------------------------------------------------------
 
-    private void openSingleAppPicker(String title, Set<String> excludedPkgs,
+    void openSingleAppPicker(String title, Set<String> excludedPkgs,
             boolean includeSystemByDefault, Consumer<AppEntry> onPicked) {
         openAppPickerInternal(title, excludedPkgs, Collections.emptySet(),
                 includeSystemByDefault, false, onPicked, null);
     }
 
-    private static final class AppEntry {
+    static final class AppEntry {
         final String packageName;
         final String label;
         final Drawable icon;
@@ -2347,7 +2115,7 @@ public final class MainActivity extends Activity {
         return bar;
     }
 
-    private Dialog sheet(View content) {
+    Dialog sheet(View content) {
         LinearLayout frame = new LinearLayout(this);
         frame.setOrientation(LinearLayout.VERTICAL);
         View handle = new View(this);
@@ -2378,7 +2146,7 @@ public final class MainActivity extends Activity {
         return dlg;
     }
 
-    private EditText field(String hint, String value) {
+    EditText field(String hint, String value) {
         EditText et = new EditText(this);
         et.setSingleLine(true);
         et.setHint(hint);
@@ -2391,7 +2159,7 @@ public final class MainActivity extends Activity {
         return et;
     }
 
-    private TextView sheetTitle(String title) {
+    TextView sheetTitle(String title) {
         TextView tv = text(title, 22.0f, cOnSurface, false);
         bold(tv);
         tv.setPadding(dp(20), dp(24), dp(20), dp(12));
@@ -2420,10 +2188,10 @@ public final class MainActivity extends Activity {
                 }));
     }
 
-    private static final int BTN_TEXT = 0, BTN_TONAL = 1, BTN_FILLED = 2;
+    static final int BTN_TEXT = 0, BTN_TONAL = 1, BTN_FILLED = 2;
 
     /** Buttons share one height, padding and radius; the kind sets only the fill. */
-    private Button button(String title, int kind, int textColor, View.OnClickListener listener) {
+    Button button(String title, int kind, int textColor, View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(title);
         b.setAllCaps(false);
@@ -2447,17 +2215,17 @@ public final class MainActivity extends Activity {
         return b;
     }
 
-    private static LinearLayout.LayoutParams gapBefore(View v, int px) {
+    static LinearLayout.LayoutParams gapBefore(View v, int px) {
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
         lp.leftMargin = px;
         return lp;
     }
 
-    private void toast(String msg) {
+    void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
-    private int dp(int px) {
+    int dp(int px) {
         return Math.round(px * getResources().getDisplayMetrics().density);
     }
 

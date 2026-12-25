@@ -15,6 +15,7 @@ It runs as a privileged app and does not need root access.
 | **Battery** | Live current, temperature and level, a charging speed selector, a custom current limit and a charge-level limit |
 | **Thermal** | Auto, Balanced, Performance, Battery, No limits, Gaming and custom profiles, plus per-app scenes |
 | **Touch** | Touch game mode, sampling rate and sensitivity tuning for each game |
+| **Spoof** | Play Integrity Fix (Pixel fingerprints from Google, or your own file), TrickyStore (keybox with revocation check, target apps, patch level) and device profiles for games |
 
 Also included:
 
@@ -31,6 +32,8 @@ Also included:
   charging control
 - The Xiaomi touch HAL (`vendor.xiaomi.hw.touchfeature`) for game touch
 - A ROM init script that handles `persist.sys.nischaydebug` for the USB debugging switch
+- A framework patched with the spoofing engines of Project Infinity X for the Spoof tab. Without it the values are
+  saved but nothing reads them.
 
 ## Building
 
@@ -55,6 +58,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 The APK and its permission files are written to `out\system`.
 
+`tools\check_spoof.ps1` checks the Spoof tab's formats and rules on an attached phone. Run it after a build.
+
 ## Installation
 
 Copy the build output to the system partition, then reboot:
@@ -67,6 +72,14 @@ Copy the build output to the system partition, then reboot:
 
 > **Warning**
 > Always install the permission file together with the APK. Without it, some ROMs do not boot.
+
+If the Spoof tab says it isn't allowed to change a setting, grant it the permission once:
+
+```powershell
+adb shell pm grant com.android.nishtools android.permission.WRITE_SECURE_SETTINGS
+```
+
+Restarting the apps a spoofing change affects only works from the copy in `/system/priv-app`.
 
 The app also needs the SELinux rules from `deploy/thermal_clients_sepolicy.cil` in Nish-thermalized.
 
@@ -84,7 +97,8 @@ python tools\make_module_zip.py NishTools.zip <folder containing app> <Nish-ther
 | `src` | Application source |
 | `res` | Icons, themes and strings |
 | `assets` | Default scene configuration |
-| `tools` | Packaging and icon scripts |
+| `tests` | Checks for the Spoof tab, run on a phone |
+| `tools` | Packaging, icon and check scripts |
 
 ## Disclaimer
 
@@ -95,6 +109,8 @@ damage to your device. The project is not affiliated with Google, OPPO or Xiaomi
 
 Game touch is based on [NotGameTurbo](https://github.com/AdarshGrewal/android_packages_apps_NotGameTurbo) by
 Adarsh Grewal.
+
+The Spoof tab follows the Spoofing settings of Project Infinity X: its screens, wording, formats and rules.
 
 ## License
 

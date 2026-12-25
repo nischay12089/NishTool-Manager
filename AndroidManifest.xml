@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.nishtools"
-    android:versionCode="15"
-    android:versionName="2.2">
+    android:versionCode="16"
+    android:versionName="2.3">
 
     <uses-sdk
         android:minSdkVersion="33"
@@ -22,11 +22,16 @@
     <!-- Spoof tab: writes the spoof_* Settings.Secure keys the patched framework reads.
          Granted by privapp-permissions-nishtools.xml (priv-app, no user step). -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Spoof tab: Pixel fingerprints and the keybox revocation list, both from Google's public servers -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Spoof tab: restarts the apps whose spoofing changed. Only the /system copy can be granted this. -->
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
 
     <!-- Not android:persistent: persistent apps can never be updated with adb install.
          BootReceiver starts GameService; sysconfig-nishtools.xml (allow-in-power-save) keeps it running. -->
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/AppTheme">

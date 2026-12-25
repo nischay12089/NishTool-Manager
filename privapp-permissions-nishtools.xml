@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- /system/etc/permissions/privapp-permissions-nishtools.xml: the Thermal tab's game detection,
      reading the wallpaper the app draws behind its glass, and the Spoof tab writing the spoof_*
-     Settings.Secure keys the patched framework reads.
+     Settings.Secure keys the patched framework reads and restarting the apps they affect.
      NishTools must stay a /system priv-app: vendor priv-apps only get vendorPrivileged permissions. -->
 <permissions>
     <privapp-permissions package="com.android.nishtools">
         <permission name="android.permission.PACKAGE_USAGE_STATS" />
         <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
         <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
     </privapp-permissions>
 </permissions>
