@@ -48,6 +48,10 @@ public final class GameService extends Service {
     private final Runnable batteryTick = new Runnable() {
         @Override
         public void run() {
+            if (!battery.isEnabled()) {
+                battery.publish(); // ensures any stale notification is cleared
+                return;
+            }
             battery.sample();
             battery.publish();
             if (screenOn) handler.postDelayed(this, BATTERY_MS);
