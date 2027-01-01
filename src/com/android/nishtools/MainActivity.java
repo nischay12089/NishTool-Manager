@@ -80,13 +80,13 @@ public final class MainActivity extends Activity {
     private static final int NAV_PAD = 6;
     private int tabW = 80; // set in buildUi so the few tabs fill the bar
 
-    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "Spoof", "About" };
+    private static final String[] TAB_LABELS = { "Monitor", "Battery", "Thermal", "Touch", "Integrity", "About" };
     private static final int[] TAB_ICONS = {
             R.drawable.ic_gauge, R.drawable.ic_battery, R.drawable.ic_thermo, R.drawable.ic_touch,
-            R.drawable.ic_key, R.drawable.ic_tab_info };
+            R.drawable.ic_shield, R.drawable.ic_tab_info };
     private static final int TAB_MONITOR = 0;
     private static final int TAB_BATTERY = 1;
-    private static final int TAB_SPOOF = 4;
+    private static final int TAB_MODULES = 4;
 
     private static final String KEY_USB_DEBUG = "persist.sys.nischaydebug";
     private static final String[] USB_DEBUG_TOGGLE = {
@@ -98,7 +98,8 @@ public final class MainActivity extends Activity {
     private Switch usbDebugSwitch;
     private final List<View> pages = new ArrayList<>();
     ListView pageList; // the list of a page that is not a ScrollView: it scrolls on under the floating bar
-    private final SpoofScreens spoof = new SpoofScreens(this);
+    private final ModulesScreen modules = new ModulesScreen(this);
+    private Switch batteryTrackSwitch;
     private final ImageView[] tabIcons = new ImageView[TAB_LABELS.length];
     private final TextView[] tabLabels = new TextView[TAB_LABELS.length];
 
@@ -220,8 +221,8 @@ public final class MainActivity extends Activity {
         // 3. Game touch (Xiaomi touchfeature, NotGameTurbo port)
         buildTouchPage(page(root, "Game touch", null));
 
-        // 4. Spoof (Play Integrity Fix, TrickyStore and Game spoofing, each a screen of its own)
-        pages.add(spoof.attach(root));
+        // 4. Integrity (system-native TEESimulator, PIF hook, and Manufacturer Matcher over /dev/socket/nish_ctl)
+        modules.build(page(root, "Integrity", null));
 
         // 5. About
         buildAbout(page(root, "About", null));
@@ -262,7 +263,7 @@ public final class MainActivity extends Activity {
             tabItem.setGravity(Gravity.CENTER);
             tabItem.setSoundEffectsEnabled(false);
             tabItem.setOnClickListener(v -> {
-                if (tabIdx == TAB_SPOOF && currentTab == tabIdx) spoof.home();
+                if (tabIdx == TAB_MODULES && currentTab == tabIdx) modules.refresh();
                 selectTab(tabIdx);
             });
             tabItem.setStateListAnimator(pressScale(0.92f));
@@ -372,15 +373,15 @@ public final class MainActivity extends Activity {
                 p.setPadding(0, insets.top, 0, navSpace);
                 ((ScrollView) p).getChildAt(0).setPadding(dp(16) + insets.left, 0, dp(16) + insets.right, dp(8));
             } else {
-                p.setPadding(dp(16) + insets.left, insets.top, dp(16) + insets.right, 0);
+                p.setPadding(dp(12) + insets.left, insets.top, dp(12) + insets.right, navSpace);
             }
         }
         if (pageList != null) pageList.setPadding(0, 0, 0, navSpace);
     }
 
-    /** What a page shows: itself, or for the Spoof tab the screen that is open in its frame. */
+    /** What a page shows: itself (ScrollView or Modules WebUI container). */
     private static View screenOf(View page) {
-        return page instanceof ScrollView ? page : ((ViewGroup) page).getChildAt(0);
+        return page;
     }
 
     /** Header, sections and cards rise in one after another. */
@@ -424,7 +425,7 @@ public final class MainActivity extends Activity {
             tabLabels[i].setTextColor(active ? cOnSurface : cOnSurfaceVar);
             ((View) tabIcons[i].getParent()).setSelected(active);
         }
-        spoof.setVisible(idx == TAB_SPOOF);
+        if (idx == TAB_MODULES) modules.refresh();
         startMonitor();
     }
 
@@ -472,7 +473,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private LinearLayout statCard(LinearLayout page) {
+    LinearLayout statCard(LinearLayout page) {
         LinearLayout c = card(page);
         c.setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
         c.setPadding(dp(20), dp(18), dp(20), dp(20));
@@ -514,7 +515,7 @@ public final class MainActivity extends Activity {
         return dashStat(row, label, DASH_TOP);
     }
 
-    private TextView dashStat(LinearLayout row, String label, int topDp) {
+    TextView dashStat(LinearLayout row, String label, int topDp) {
         TextView v = text("–", DASH_VALUE_SP, cOnSurface, false);
         bold(v);
         v.setGravity(Gravity.CENTER);
@@ -703,6 +704,22 @@ public final class MainActivity extends Activity {
         batStateLabel = (TextView) ((ViewGroup) batState.getParent()).getChildAt(1);
         buildChargingCard(page);
 
+        section(page, "Since unplugged");
+        LinearLayout trackCard = card(page);
+        batteryTrackSwitch = toggle(trackCard, "Track since unplugged",
+                "Collect drain, screen time, deep sleep and show notification");
+        batteryTrackSwitch.setChecked(BatteryTracker.get(this).isEnabled());
+        batteryTrackSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (!syncingSwitches) {
+                BatteryTracker.get(this).setEnabled(checked);
+                updateBattery();
+                updateBatteryTable();
+                toast(checked ? "Since unplugged tracking enabled" : "Since unplugged tracking disabled");
+            }
+        });
+        row(trackCard, R.drawable.ic_battery, "View details", "Drain, screen time and deep sleep", cOnSurface,
+                v -> showDetail("Since unplugged", batteryDetail));
+
         LinearLayout table = batteryDetail = detailBody();
         String[][] rows = BatteryTracker.get(this).rows();
         batValues = new TextView[rows.length];
@@ -764,9 +781,20 @@ public final class MainActivity extends Activity {
         batTemp.setText(bt.tempText() + "C");
         int lvl = bt.level();
         batLevel.setText(lvl >= 0 ? lvl + "%" : "–");
+        boolean tracking = bt.isEnabled();
         boolean charging = bt.isCharging();
-        batState.setText(charging ? "Charging" : bt.sinceText());
-        batStateLabel.setText(charging ? "Status" : "On battery");
+        if (!tracking) {
+            batState.setText("Off");
+            batStateLabel.setText("Tracking");
+        } else {
+            batState.setText(charging ? "Charging" : bt.sinceText());
+            batStateLabel.setText(charging ? "Status" : "On battery");
+        }
+        if (batteryTrackSwitch != null && batteryTrackSwitch.isChecked() != tracking) {
+            syncingSwitches = true;
+            batteryTrackSwitch.setChecked(tracking);
+            syncingSwitches = false;
+        }
     }
 
     private void updateBatteryTable() {
@@ -1446,7 +1474,7 @@ public final class MainActivity extends Activity {
 
     /** Card/bar surface: solid, with a hairline border (alphas kept for call-site compatibility, unused). */
     /** Frosted pane: a faint light wash, brighter at the top, with a thin light edge. */
-    private GradientDrawable glass(float topAlpha, float botAlpha, int radiusDp) {
+    GradientDrawable glass(float topAlpha, float botAlpha, int radiusDp) {
         int wash = 0xFFFFFFFF;
         float boost = night ? 1.0f : 8.0f; // light mode: mostly-white panes over the wallpaper
         GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {
@@ -1526,7 +1554,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         startMonitor();
-        if (currentTab == TAB_SPOOF) spoof.render(); // the values may have changed outside the app
+        if (currentTab == TAB_MODULES) modules.refresh();
         syncFromConfig();
         // Changed while the app sat in the background (usually the colours listener has already swapped it):
         // read it here, before the window is shown again, so the old wallpaper never appears. The check is a
@@ -1540,7 +1568,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (result == RESULT_OK && data != null && data.getData() != null) spoof.picked(code, data.getData());
+        modules.onFilePicked(code, result, data);
+    }
+
+    void runAsync(Runnable r) {
+        executor.execute(r);
     }
 
     static int withAlpha(int color, float alpha) {
@@ -1578,7 +1610,7 @@ public final class MainActivity extends Activity {
         tv.setFontVariationSettings("'wght' 700");
     }
 
-    private void section(LinearLayout parent, String title) {
+    void section(LinearLayout parent, String title) {
         TextView tv = text(title, 13.0f, cOnSurfaceVar, true);
         tv.setPadding(dp(20), dp(28), dp(20), dp(10));
         parent.addView(tv);
@@ -1643,7 +1675,7 @@ public final class MainActivity extends Activity {
         return subTv;
     }
 
-    private Switch toggle(LinearLayout parent, String title, String subtitle) {
+    Switch toggle(LinearLayout parent, String title, String subtitle) {
         SpannableString label = new SpannableString(title + "\n" + subtitle);
         int split = title.length() + 1;
         label.setSpan(new RelativeSizeSpan(0.8125f), split, label.length(),
@@ -1844,6 +1876,12 @@ public final class MainActivity extends Activity {
             boolean includeSystemByDefault, Consumer<AppEntry> onPicked) {
         openAppPickerInternal(title, excludedPkgs, Collections.emptySet(),
                 includeSystemByDefault, false, onPicked, null);
+    }
+
+    void openMultiAppPicker(String title, Set<String> initialSelected,
+            boolean includeSystemByDefault, Consumer<Set<String>> onDone) {
+        openAppPickerInternal(title, Collections.emptySet(), initialSelected,
+                includeSystemByDefault, true, null, onDone);
     }
 
     static final class AppEntry {

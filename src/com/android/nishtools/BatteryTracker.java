@@ -23,11 +23,14 @@ import java.util.Locale;
 final class BatteryTracker {
     private static final String CHANNEL = "battery";
     private static final int NOTIFY_ID = 1;
+    private static final String KEY_ENABLED = "tracking_enabled";
     private static BatteryTracker sInstance;
 
     private final Context ctx;
     private final SharedPreferences sp;
     private final BatteryManager bm;
+
+    private boolean enabled;
 
     // totals since unplug
     private long onMs, offMs, deepMs, awakeMs;
@@ -49,6 +52,7 @@ final class BatteryTracker {
         ctx = c.createDeviceProtectedStorageContext();
         sp = ctx.getSharedPreferences("battery", Context.MODE_PRIVATE);
         bm = c.getSystemService(BatteryManager.class);
+        enabled = sp.getBoolean(KEY_ENABLED, true);
         onMs = sp.getLong("onMs", 0); offMs = sp.getLong("offMs", 0);
         deepMs = sp.getLong("deepMs", 0); awakeMs = sp.getLong("awakeMs", 0);
         onUah = sp.getLong("onUah", 0); offUah = sp.getLong("offUah", 0);
@@ -65,8 +69,33 @@ final class BatteryTracker {
         charging = isPluggedNow();
     }
 
+    synchronized boolean isEnabled() {
+        return enabled;
+    }
+
+    synchronized void setEnabled(boolean on) {
+        if (enabled == on) return;
+        enabled = on;
+        sp.edit().putBoolean(KEY_ENABLED, on).apply();
+        if (!on) {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (nm != null) nm.cancel(NOTIFY_ID);
+            return;
+        }
+        // Re-baseline on re-enable so time spent disabled is not counted as drain.
+        lastEl = SystemClock.elapsedRealtime();
+        lastUp = SystemClock.uptimeMillis();
+        lastUah = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+        lastLvl = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        screenOn = ctx.getSystemService(PowerManager.class).isInteractive();
+        charging = isPluggedNow();
+        save();
+        publish();
+    }
+
     /** Adds the time and charge since the last sample to the bucket for the state it was spent in. */
     synchronized void sample() {
+        if (!enabled) return;
         long el = SystemClock.elapsedRealtime(), up = SystemClock.uptimeMillis();
         long uah = bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
         int lvl = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
@@ -93,9 +122,9 @@ final class BatteryTracker {
     }
 
     synchronized void onPower(boolean plugged) {
-        sample();
+        if (enabled) sample();
         charging = plugged;
-        if (!plugged) { // a new discharge cycle starts
+        if (enabled && !plugged) { // a new discharge cycle starts
             onMs = offMs = deepMs = awakeMs = onUah = offUah = 0;
             onLvl = offLvl = 0;
             unplugWall = System.currentTimeMillis();
@@ -158,7 +187,12 @@ final class BatteryTracker {
     /** Posts or refreshes the silent notification. Needs POST_NOTIFICATIONS; quietly does nothing without it. */
     void publish() {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
-        if (nm == null || !nm.areNotificationsEnabled()) return;
+        if (nm == null) return;
+        if (!enabled) {
+            nm.cancel(NOTIFY_ID);
+            return;
+        }
+        if (!nm.areNotificationsEnabled()) return;
         if (nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Battery stats", NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);

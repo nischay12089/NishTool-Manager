@@ -12,10 +12,10 @@ It runs as a privileged app and does not need root access.
 | Section | What it offers |
 |---|---|
 | **Monitor** | Live CPU and GPU load, frequency and temperature, with history graphs |
-| **Battery** | Live current, temperature and level, a charging speed selector, a custom current limit and a charge-level limit |
+| **Battery** | Live current, temperature and level, charging speed selector, custom current/charge limits, and an enable/disable switch for "Since unplugged" tracking |
 | **Thermal** | Auto, Balanced, Performance, Battery, No limits, Gaming and custom profiles, plus per-app scenes |
 | **Touch** | Touch game mode, sampling rate and sensitivity tuning for each game |
-| **Spoof** | Play Integrity Fix (Pixel fingerprints from Google, or your own file), TrickyStore (keybox with revocation check, target apps, patch level) and device profiles for games |
+| **Modules** | Native AlwaysStrong (TEESimulator-RS, PIF, keybox, target apps, patch level) and Manufacturer Matcher controls over the rootless `/dev/socket/nish_webui` bridge |
 
 Also included:
 
