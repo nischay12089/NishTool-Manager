@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.android.nishtools"
-    android:versionCode="16"
-    android:versionName="2.3">
+    android:versionCode="17"
+    android:versionName="2.4">
 
     <uses-sdk
         android:minSdkVersion="33"
         android:targetSdkVersion="36" />
 
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 11+ package visibility: without it the app picker sees almost no installed apps. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Thermal tab: foreground-game detection for touch game mode, granted by

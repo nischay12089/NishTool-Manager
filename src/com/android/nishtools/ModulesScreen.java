@@ -7,12 +7,17 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -20,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -42,15 +48,19 @@ final class ModulesScreen {
     private boolean syncing;
 
     private TextView stTee, stHook, stDaemon, stSummary;
-    private TextView rowTargetSub, rowPatchSub, rowMmManualSub, rowRkpStatus;
+    private TextView rowPifFetchSub, rowDeletePifSub, rowTargetSub, rowPatchSub, rowMmManualSub, rowRkpStatus;
 
     private Switch swSpoofPatch;
     private Switch swRkpEnabled, swRkpStrongBox, swRkpFallback;
-    private Switch swStockIdentity, swSpoofBuild, swSpoofProps, swSpoofProvider, swSpoofVending, swSpoofVendingId;
+    private Switch swSpoofBuild, swSpoofProps, swSpoofProvider, swSpoofVending, swSpoofVendingId;
     private Switch swMmEnabled, swMmRecycle;
 
     private String curPatchDate = "auto";
     private String curMmManual = "";
+    private String curPifDevice = "";
+    private boolean hasPif = false;
+    private boolean pifFetching = false;
+    private final Map<String, String> curPifFlags = new HashMap<>();
 
     ModulesScreen(MainActivity a) {
         this.a = a;
@@ -88,17 +98,28 @@ final class ModulesScreen {
         btnRow.addView(btnRefresh, MainActivity.gapBefore(btnRefresh, a.dp(8)));
         stat.addView(btnRow);
 
+        // --- Play Integrity Fix (PIF) ---
+        a.section(page, "Play Integrity Fix");
+        LinearLayout pifCard = a.card(page);
+        rowPifFetchSub = a.row(pifCard, R.drawable.ic_fingerprint, "Fetch Pixel fingerprint", "Choose Beta or Canary Pixel fingerprint from Google", a.cOnSurface,
+                v -> pickPifChannel());
+        a.row(pifCard, R.drawable.ic_file_open, "Import PIF config", "Load pif.prop or pif.json file", a.cOnSurface,
+                v -> pickFile(REQ_IMPORT_PIF));
+        rowDeletePifSub = a.row(pifCard, R.drawable.ic_delete, "Delete PIF config", "Remove pif.prop to revert to stock build fingerprint & props", a.cError,
+                v -> confirmDeletePif());
+        swSpoofBuild = bindFlag(pifCard, "Spoof Build fields", "Apply PIF Build.* fields in GMS / DroidGuard", "spoofBuild");
+        swSpoofProps = bindFlag(pifCard, "Spoof system properties", "Hook ro.* reads in GMS / DroidGuard", "spoofProps");
+        swSpoofVending = bindFlag(pifCard, "Spoof Play Store", "Apply PIF fingerprint to Play Store", "spoofVendingFinger");
+        swSpoofVendingId = bindFlag(pifCard, "Spoof Play Store brand/device/model", "Also show PIF Brand, Device & Model in Play Store", "spoofVendingIdentity");
+        swSpoofProvider = bindFlag(pifCard, "Spoof keystore provider", "Keep OFF when nish_teesim is active", "spoofProvider");
+
         // --- Keybox & Attestation ---
-        a.section(page, "Attestation & PIF");
+        a.section(page, "Keybox & Attestation");
         LinearLayout attCard = a.card(page);
         a.row(attCard, R.drawable.ic_cloud_download, "Fetch Strong keybox", "Download fresh keybox and match OEM", a.cOnSurface,
                 v -> runOp("Fetching keybox...", "fetch_keybox", "Keybox updated"));
-        a.row(attCard, R.drawable.ic_fingerprint, "Fetch Pixel fingerprint", "Download latest Pixel Beta PIF", a.cOnSurface,
-                v -> runOp("Fetching Pixel fingerprint...", "fetch_pif", "Fingerprint updated"));
         a.row(attCard, R.drawable.ic_upload, "Import keybox.xml", "Use your own keybox file", a.cOnSurface,
                 v -> pickFile(REQ_IMPORT_KEYBOX));
-        a.row(attCard, R.drawable.ic_file_open, "Import pif.prop", "Use your own PIF fingerprint file", a.cOnSurface,
-                v -> pickFile(REQ_IMPORT_PIF));
         rowTargetSub = a.row(attCard, R.drawable.ic_apps, "Target apps", "Loading...", a.cOnSurface,
                 v -> openTargetPicker());
         rowPatchSub = a.row(attCard, R.drawable.ic_calendar, "Security patch level", "auto", a.cOnSurface,
@@ -127,22 +148,6 @@ final class ModulesScreen {
         });
         rowRkpStatus = a.row(rkpCard, R.drawable.ic_cloud_download, "Mint RKP keybox now", "Checking KeyMint TA...", a.cOnSurface,
                 v -> runOp("Minting private RKP keybox...", "mint_rkp", "Private RKP keybox minted"));
-
-        // --- PIF Hook Flags (libhw_prop_ext.so) ---
-        a.section(page, "PIF hook flags");
-        LinearLayout pifCard = a.card(page);
-        swStockIdentity = a.toggle(pifCard, "Use stock device identity", "Disable PIF spoofing only (keeps keybox & OEM matcher)");
-        swStockIdentity.setOnCheckedChangeListener((btn, checked) -> {
-            if (!syncing) {
-                runCmd("sh " + OPS + " stock_identity " + (checked ? "1" : "0"),
-                        checked ? "Stock device identity enabled (PIF off, keybox kept)" : "PIF spoofing re-enabled");
-            }
-        });
-        swSpoofBuild = bindFlag(pifCard, "Spoof Build fields", "Apply PIF Build.* fields in GMS / DroidGuard", "spoofBuild");
-        swSpoofProps = bindFlag(pifCard, "Spoof system properties", "Hook ro.* reads in GMS / DroidGuard", "spoofProps");
-        swSpoofVending = bindFlag(pifCard, "Spoof Play Store", "Apply PIF fingerprint to Play Store", "spoofVendingFinger");
-        swSpoofVendingId = bindFlag(pifCard, "Spoof Play Store brand/device/model", "Also show PIF Brand, Device & Model in Play Store", "spoofVendingIdentity");
-        swSpoofProvider = bindFlag(pifCard, "Spoof keystore provider", "Keep OFF when nish_teesim is active", "spoofProvider");
 
         // --- Manufacturer Matcher ---
         a.section(page, "Manufacturer Matcher");
@@ -208,13 +213,23 @@ final class ModulesScreen {
         stHook.setText(hookOn ? "Active" : "Off");
         stHook.setTextColor(hookOn ? a.cSuccess : a.cTertiary);
 
-        String model = firstNonEmpty(m.get("pif_MODEL"), m.get("pif_ro.product.model"), "Unknown");
+        String model = firstNonEmpty(m.get("pif_MODEL"), m.get("pif_ro.product.model"), "");
         String patch = firstNonEmpty(m.get("pif_SECURITY_PATCH"), m.get("pif_ro.build.version.security_patch"), "–");
+        curPifDevice = firstNonEmpty(m.get("pif_DEVICE"), m.get("pif_ro.product.device"), "");
+        hasPif = "1".equals(m.get("pif_present")) || !model.isEmpty();
         String realMfr = firstNonEmpty(m.get("mms_real_mfr"), "–");
         String appMfr = firstNonEmpty(m.get("mms_applied"), realMfr);
         String kbType = firstNonEmpty(m.get("mms_kb_type"), "keybox").toUpperCase();
         String oemPart = realMfr.equals(appMfr) ? appMfr : (realMfr + " → " + appMfr);
-        stSummary.setText("PIF: " + model + " (" + patch + ") · OEM: " + oemPart + " [" + kbType + "]");
+        String pifPart = hasPif
+                ? ((model.isEmpty() ? "Loaded" : model) + " (" + patch + ")")
+                : "Stock (no pif.prop)";
+        stSummary.setText("PIF: " + pifPart + " · OEM: " + oemPart + " [" + kbType + "]");
+        if (rowDeletePifSub != null) {
+            rowDeletePifSub.setText(hasPif
+                    ? "Remove pif.prop to revert to stock build fingerprint & props"
+                    : "No pif.prop loaded (using stock build fingerprint)");
+        }
 
         rowTargetSub.setText(firstNonEmpty(m.get("targets"), "0") + " apps in target.txt");
         curPatchDate = firstNonEmpty(m.get("cfg_patch_date"), "auto");
@@ -238,13 +253,23 @@ final class ModulesScreen {
             boolean pOn = flagOn(m.get("pif_spoofProps"), true);
             boolean vOn = flagOn(m.get("pif_spoofVendingFinger"), true);
             boolean viOn = flagOn(m.get("pif_spoofVendingIdentity"), true);
+            boolean prOn = flagOn(m.get("pif_spoofProvider"), false);
             boolean mmOn = !"0".equals(m.get("mmc_enabled"));
-            swStockIdentity.setChecked(!bOn && !pOn && !vOn);
+            curPifFlags.put("spoofBuild", bOn ? "1" : "0");
+            curPifFlags.put("spoofProps", pOn ? "1" : "0");
+            curPifFlags.put("spoofVendingFinger", vOn ? "1" : "0");
+            curPifFlags.put("spoofVendingIdentity", viOn ? "1" : "0");
+            curPifFlags.put("spoofProvider", prOn ? "1" : "0");
             swSpoofBuild.setChecked(bOn);
             swSpoofProps.setChecked(pOn);
             swSpoofVending.setChecked(vOn);
             swSpoofVendingId.setChecked(viOn);
-            swSpoofProvider.setChecked(flagOn(m.get("pif_spoofProvider"), false));
+            swSpoofProvider.setChecked(prOn);
+            setFlagEnabled(swSpoofBuild, hasPif);
+            setFlagEnabled(swSpoofProps, hasPif);
+            setFlagEnabled(swSpoofVending, hasPif);
+            setFlagEnabled(swSpoofVendingId, hasPif);
+            setFlagEnabled(swSpoofProvider, hasPif);
             swMmEnabled.setChecked(mmOn);
             swMmRecycle.setChecked(!"0".equals(m.get("mmc_recycle_auto")));
         } finally {
@@ -309,15 +334,24 @@ final class ModulesScreen {
                     return;
                 }
                 String cmd = "printf '%s' " + BridgeClient.shQuote(content) + " > " + ST + "/keybox.xml && "
-                        + "chmod 644 " + ST + "/keybox.xml && sh " + OPS + " match && sh " + OPS + " recycle";
+                        + "chmod 644 " + ST + "/keybox.xml && rm -rf " + ST + "/persistent_keys && "
+                        + "sh " + OPS + " match && sh " + OPS + " recycle";
                 BridgeClient.Result r = BridgeClient.exec(cmd);
                 a.runOnUiThread(() -> {
                     a.toast(r.ok() ? "Keybox imported" : "Import failed: " + r.stderr.trim());
                     refresh();
                 });
             } else {
-                String cmd = "printf '%s' " + BridgeClient.shQuote(content) + " > " + ST + "/pif.prop && "
-                        + "chmod 644 " + ST + "/pif.prop && sh " + OPS + " sync_patch && sh " + OPS + " recycle";
+                String propText;
+                try {
+                    propText = normalizePifImport(content);
+                } catch (Exception e) {
+                    a.runOnUiThread(() -> a.toast("Invalid PIF file: " + e.getMessage()));
+                    return;
+                }
+                String cmd = "printf '%s' " + BridgeClient.shQuote(propText) + " > " + ST + "/pif.prop && "
+                        + "chmod 644 " + ST + "/pif.prop && sh " + OPS + " set pif_deleted '' && "
+                        + "sh " + OPS + " sync_patch && sh " + OPS + " recycle";
                 BridgeClient.Result r = BridgeClient.exec(cmd);
                 a.runOnUiThread(() -> {
                     a.toast(r.ok() ? "PIF imported" : "Import failed: " + r.stderr.trim());
@@ -438,6 +472,201 @@ final class ModulesScreen {
         footer.addView(save, MainActivity.gapBefore(save, a.dp(8)));
         body.addView(footer);
         dlg[0] = a.sheet(body);
+    }
+
+    private static void setFlagEnabled(Switch sw, boolean enabled) {
+        if (sw == null) return;
+        sw.setEnabled(enabled);
+        if (sw.getParent() instanceof View) {
+            View row = (View) sw.getParent();
+            row.setEnabled(enabled);
+            row.setAlpha(enabled ? 1.0f : 0.45f);
+        }
+    }
+
+    private void pickPifChannel() {
+        if (pifFetching) {
+            a.toast("Already fetching from Google...");
+            return;
+        }
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(a.sheetTitle("Select channel"));
+
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(a.dp(8), 0, a.dp(8), a.dp(12));
+        final Dialog[] dlg = new Dialog[1];
+        a.row(list, R.drawable.ic_cloud_download, "Latest release", "Fingerprint from the current Pixel Beta OTA", a.cOnSurface, v -> {
+            dlg[0].dismiss();
+            fetchPifDevices(false);
+        });
+        a.row(list, R.drawable.ic_fingerprint, "Canary release", "Newest Canary build from the Android Flash Tool", a.cOnSurface, v -> {
+            dlg[0].dismiss();
+            fetchPifDevices(true);
+        });
+        body.addView(list);
+        dlg[0] = a.sheet(body);
+    }
+
+    private void fetchPifDevices(boolean canary) {
+        pifFetching = true;
+        if (rowPifFetchSub != null) rowPifFetchSub.setText("Fetching from Google…");
+        a.runAsync(() -> {
+            PifFetcher.Devices found = null;
+            String err = null;
+            try {
+                found = PifFetcher.devices(canary, a.getApplicationInfo().sourceDir);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            PifFetcher.Devices got = found;
+            String why = err;
+            a.runOnUiThread(() -> {
+                pifFetching = false;
+                if (rowPifFetchSub != null) rowPifFetchSub.setText("Choose Beta or Canary Pixel fingerprint from Google");
+                if (why != null) {
+                    a.toast("Failed: " + why);
+                    return;
+                }
+                if (got == null || got.list.isEmpty()) {
+                    a.toast("Failed: No devices found");
+                    return;
+                }
+                pickPifDevice(got);
+            });
+        });
+    }
+
+    private void pickPifDevice(PifFetcher.Devices found) {
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(a.sheetTitle("Select device"));
+
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(a.dp(8), 0, a.dp(8), a.dp(12));
+        scroll.addView(list);
+
+        final Dialog[] dlg = new Dialog[1];
+        for (PifFetcher.Device d : found.list) {
+            boolean active = d.codename.equals(curPifDevice);
+            int icon = active ? R.drawable.ic_check : R.drawable.ic_fingerprint;
+            int color = active ? a.cPrimary : a.cOnSurface;
+            String sub = d.codename + (active ? " · active" : "");
+            a.row(list, icon, d.model, sub, color, v -> {
+                dlg[0].dismiss();
+                fetchPifForDevice(d, found);
+            });
+        }
+        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.58f);
+        body.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
+        dlg[0] = a.sheet(body);
+    }
+
+    private void fetchPifForDevice(PifFetcher.Device device, PifFetcher.Devices from) {
+        pifFetching = true;
+        if (rowPifFetchSub != null) rowPifFetchSub.setText("Generating configuration for " + device.model + "…");
+        a.runAsync(() -> {
+            JSONObject cfg = null;
+            String err = null;
+            try {
+                cfg = PifFetcher.config(device, from, a.getApplicationInfo().sourceDir);
+            } catch (Exception e) {
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            if (err != null || cfg == null) {
+                String why = err != null ? err : "empty config";
+                a.runOnUiThread(() -> {
+                    pifFetching = false;
+                    if (rowPifFetchSub != null) rowPifFetchSub.setText("Choose Beta or Canary Pixel fingerprint from Google");
+                    a.toast("Failed: " + why);
+                });
+                return;
+            }
+            String propText = jsonToPifProp(cfg, true);
+            String cmd = "printf '%s' " + BridgeClient.shQuote(propText) + " > " + ST + "/pif.prop && "
+                    + "chmod 644 " + ST + "/pif.prop && sh " + OPS + " set pif_deleted '' && "
+                    + "sh " + OPS + " sync_patch && sh " + OPS + " recycle";
+            BridgeClient.Result r = BridgeClient.exec(cmd);
+            a.runOnUiThread(() -> {
+                pifFetching = false;
+                if (rowPifFetchSub != null) rowPifFetchSub.setText("Choose Beta or Canary Pixel fingerprint from Google");
+                if (r.ok()) {
+                    a.toast("Fetched fingerprint for " + device.model);
+                } else {
+                    String msg = r.stderr.trim();
+                    a.toast("Save failed: " + (msg.isEmpty() ? "exit " + r.errno : msg));
+                }
+                refresh();
+            });
+        });
+    }
+
+    private String normalizePifImport(String raw) throws JSONException {
+        String s = raw == null ? "" : raw.replace("\uFEFF", "").trim();
+        if (s.startsWith("{")) {
+            return jsonToPifProp(new JSONObject(s), false);
+        }
+        return raw;
+    }
+
+    private String jsonToPifProp(JSONObject cfg, boolean preserveFlags) {
+        StringBuilder sb = new StringBuilder();
+        String[] order = {
+                "FINGERPRINT", "MANUFACTURER", "MODEL", "BRAND", "PRODUCT", "DEVICE",
+                "RELEASE", "ID", "INCREMENTAL", "TYPE", "TAGS",
+                "SECURITY_PATCH", "DEVICE_INITIAL_SDK_INT"
+        };
+        Set<String> emitted = new LinkedHashSet<>();
+        for (String k : order) {
+            String v = cfg.optString(k, "");
+            if (!v.isEmpty()) {
+                sb.append(k).append('=').append(v).append('\n');
+                emitted.add(k);
+            }
+        }
+        Iterator<String> it = cfg.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (emitted.contains(k) || k.startsWith("spoof") || "DEBUG".equals(k) || "verboseLogs".equals(k)) continue;
+            String v = cfg.optString(k, "");
+            if (!v.isEmpty()) sb.append(k).append('=').append(v).append('\n');
+        }
+        String[] flagKeys = { "spoofBuild", "spoofProps", "spoofVendingFinger", "spoofVendingIdentity", "spoofProvider" };
+        String[] flagDefs = { "1", "1", "1", "1", "0" };
+        for (int i = 0; i < flagKeys.length; i++) {
+            String fk = flagKeys[i];
+            String v = null;
+            if (!preserveFlags && cfg.has(fk)) {
+                v = flagOn(cfg.optString(fk, ""), "1".equals(flagDefs[i])) ? "1" : "0";
+            } else if (!preserveFlags && "spoofVendingFinger".equals(fk) && cfg.has("spoofVendingBuild")) {
+                v = flagOn(cfg.optString("spoofVendingBuild", ""), true) ? "1" : "0";
+            } else if (curPifFlags.containsKey(fk)) {
+                v = curPifFlags.get(fk);
+            } else {
+                v = flagDefs[i];
+            }
+            sb.append(fk).append('=').append(v).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private void confirmDeletePif() {
+        if (!hasPif) {
+            a.toast("No pif.prop loaded (already using stock build fingerprint)");
+            return;
+        }
+        a.showGlass(new AlertDialog.Builder(a)
+                .setTitle("Delete pif.prop?")
+                .setMessage("This configuration file will be permanently removed and the device will revert to stock build fingerprint and properties. Your keybox is not affected.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete", (d, w) -> {
+                    a.toast("Deleting pif.prop...");
+                    runCmd("rm -f " + ST + "/pif.prop && sh " + OPS + " set pif_deleted 1 && sh " + OPS + " recycle",
+                            "Deleted pif.prop (reverted to stock fingerprint)");
+                }));
     }
 
     private void confirmReset() {
